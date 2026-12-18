@@ -105,12 +105,13 @@ const assets = new Map(await Promise.all([
   ...['/', '/movies', '/tv', '/bulk', '/bulk/movies', '/bulk/tv', '/settings'].map((path) => [path, 'index.html', 'text/html']),
   ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
   ['/ui.js', 'ui.js', 'text/javascript'], ['/mark.svg', 'mark.svg', 'image/svg+xml'],
+  ['/favicon.png', 'favicon.png', 'image/png'],
   ['/fonts/inter-latin.woff2', 'fonts/inter-latin.woff2', 'font/woff2'],
   ['/custom', 'custom.html', 'text/html'], ['/custom.js', 'custom.js', 'text/javascript'],
 ].map(async ([path, name, mime]) => [path, { body: await readFile(new URL('./public/' + name, import.meta.url)), mime }])));
 
 function send(res, status, value, mime = 'application/json') {
-  res.writeHead(status, { 'Content-Type': mime.startsWith('font/') ? mime : mime + '; charset=utf-8' });
+  res.writeHead(status, { 'Content-Type': mime.startsWith('font/') || mime === 'image/png' ? mime : mime + '; charset=utf-8' });
   res.end(mime === 'application/json' ? JSON.stringify(value) : value);
 }
 

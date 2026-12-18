@@ -1,4 +1,8 @@
-# Silo Franchises
+<h1 align="center">
+  <img src="docs/logo.png" width="96" height="96" alt="">
+  <br>
+  Silo Franchises
+</h1>
 
 Find movie and TV franchises, match them to your libraries, and choose the artwork and order you want in [Silo](https://github.com/Silo-Server/silo-server). Silo Franchises is free and self-hosted.
 
