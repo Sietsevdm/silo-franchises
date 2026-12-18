@@ -1,3 +1,5 @@
+import { icon, closeMenus } from './ui.js';
+
 const el = (id) => document.getElementById(id);
 const status = (id, text) => { el(id).textContent = text; };
 const create = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? '' });
@@ -9,11 +11,14 @@ const browsePage = !bulkPage && !settingsPage;
 const kind = route.endsWith('/tv') ? 'series' : 'movie';
 const browsePath = kind === 'series' ? '/tv' : '/movies';
 const queuePath = '/bulk' + browsePath;
-const state = { provider: kind === 'series' ? 'tvdb' : 'tmdb', selected: new Map(), drafts: new Map(), edits: new Map(), hidden: new Map(), existing: [], libraries: [], rows: [] };
+const browseParams = new URLSearchParams(location.search);
+const discoverProvider = kind === 'series' || browseParams.get('source') === 'tvdb' ? 'tvdb' : 'tmdb';
+const initialProvider = browsePage && browseParams.get('tab') === 'collections' ? 'silo' : discoverProvider;
+const state = { provider: initialProvider, selected: new Map(), drafts: new Map(), edits: new Map(), hidden: new Map(), existing: [], libraries: [], rows: [] };
 const titleKey = (title) => title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
   .replace(/\b(?:franchise|collection|universe)\s*$/, '').replace(/^the\s+/, '').replace(/[^a-z0-9]/g, '');
 const sourceKey = (url) => (url ?? '').replace(/^tmdb:\/\/collection\//, 'themoviedb.org/collection/')
-  .replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/$/, '');
+  .replace(/^https?:\/\/(?:www\.)?/, '').replace(/[?#].*$/, '').replace(/\/$/, '');
 function franchiseFromCollection(collection) {
   const source = sourceKey(collection.sourceUrl);
   const movie = source.match(/^themoviedb\.org\/collection\/(\d+)(?:-[\w-]+)?$/);
@@ -35,7 +40,7 @@ const presetKey = 'silo-library-presets-' + kind;
 const historyKey = 'silo-bulk-history-' + kind;
 const presets = new Map(stored(presetKey, []));
 const history = stored(historyKey, []);
-try { el('hide-existing').checked = localStorage.getItem('silo-hide-existing') === 'true'; } catch {}
+el('show-existing').checked = stored('silo-show-existing', false) === true;
 el('title-language').value = stored('silo-title-language-' + kind, 'en-nl');
 if (!el('title-language').value) el('title-language').value = 'en-nl';
 
@@ -50,14 +55,30 @@ const post = (route, body) => api(route, {
   method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Franchise-App': '1' }, body: JSON.stringify(body),
 });
 const requestFor = (item, libraryIds) => ({ provider: item.provider, id: item.id, kind, libraryIds });
-const matchesFor = (item) => state.existing.filter((collection) => {
-  if (!isCurrentKind(collection) && !collection.libraryIds.some((id) => state.libraries.some((lib) => lib.id === id && lib.type === 'mixed'))) return false;
-  const keys = [item.title, item.originalTitle].filter(Boolean).map(titleKey).filter(Boolean);
-  return sourceKey(collection.sourceUrl) === sourceKey(item.url) || keys.includes(titleKey(collection.title));
-});
+// Discover checks all matching Silo libraries, even those hidden in Settings.
+const existingMatches = new Map();
+function indexExisting() {
+  existingMatches.clear();
+  for (const collection of state.existing) {
+    if (!matchesMediaKind(collection) && !collection.libraryIds.some(id => state.libraries.some(lib => lib.id === id && lib.type === 'mixed'))) continue;
+    const source = franchiseFromCollection(collection);
+    for (const key of [source && itemKey(source), titleKey(collection.title)]) {
+      if (!key) continue;
+      if (!existingMatches.has(key)) existingMatches.set(key, []);
+      existingMatches.get(key).push(collection);
+    }
+  }
+}
+function matchesFor(item) {
+  const keys = [itemKey(item), ...[item.title, item.originalTitle].filter(Boolean).map(titleKey)];
+  return [...new Set(keys.flatMap(key => existingMatches.get(key) ?? []))];
+}
 function isCurrentKind(collection) {
   if (Array.isArray(state.libraryPreference) && !collection.libraryIds.some((id) => state.libraryPreference.includes(id))) return false;
-  if (collection.sourceUrl?.includes('themoviedb.org/collection/')) return kind === 'movie';
+  return matchesMediaKind(collection);
+}
+function matchesMediaKind(collection) {
+  if (sourceKey(collection.sourceUrl).startsWith('themoviedb.org/collection/')) return kind === 'movie';
   return collection.libraryIds.some((id) => {
     const type = state.libraries.find((lib) => lib.id === id)?.type;
     return (kind === 'movie' ? /^(movie|movies|film|films)$/i : /^(tv|series|shows|tvshows|tv_shows)$/i).test(type ?? '');
@@ -70,46 +91,181 @@ function action(text, run, className = '') {
   return button;
 }
 
+function setView(view) {
+  el('franchises').dataset.layout = view;
+  for (const button of document.querySelectorAll('[data-view]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.view === view));
+  }
+}
+setView(stored('silo-browse-layout', 'grid') === 'list' ? 'list' : 'grid');
+for (const button of document.querySelectorAll('[data-view]')) {
+  button.onclick = () => {
+    setView(button.dataset.view);
+    store('silo-browse-layout', button.dataset.view);
+  };
+}
+
+function enlargePoster(url, title) {
+  const img = el('large-poster');
+  img.alt = title;
+  img.src = url;
+  el('lightbox').showModal();
+}
+el('close-lightbox').onclick = () => el('lightbox').close();
+el('lightbox').onclick = event => {
+  if (event.target !== el('close-lightbox')) el('lightbox').close();
+};
+
+function previewArt(url, title) {
+  const cover = create('span');
+  cover.className = 'cover';
+  const fallback = () => {
+    const name = create('span', title);
+    name.className = 'cover-fallback';
+    name.prepend(icon(kind === 'movie' ? 'movies' : 'tv'));
+    cover.replaceChildren(name);
+  };
+  if (url) {
+    const image = Object.assign(create('img'), { alt: '', loading: 'lazy', decoding: 'async' });
+    image.onerror = fallback;
+    image.src = url;
+    cover.append(image);
+  } else fallback();
+  return cover;
+}
+
+function cardFor(item) {
+  const inSilo = item.provider === 'silo';
+  const existing = inSilo ? [item] : matchesFor(item);
+  const collection = existing[0];
+  const open = () => collection ? openExisting(collection, inSilo ? null : item) : openFranchise(item);
+  const thumbnail = collection?.thumbnail || item.thumbnail;
+  const title = item.title.replace(/\s+collection$/i, '').trim() || item.title;
+  const row = create('article');
+  row.className = 'franchise-row';
+  const button = action('', open, 'open-card');
+  button.title = (collection ? 'Edit ' : 'Open ') + item.title;
+  button.setAttribute('aria-label', button.title);
+  const cover = previewArt(thumbnail, title);
+  const name = create('span', title);
+  name.className = 'card-title';
+  const count = item.count ?? collection?.count;
+  const medium = kind === 'movie' ? 'movie' : 'show';
+  const source = { tmdb: 'TMDb', silo: 'Silo', tvdb: 'TheTVDB' };
+  const meta = create('span', count == null ? source[item.provider] : count + ' ' + medium + (count === 1 ? '' : 's'));
+  meta.className = 'card-meta';
+  if (item.years) meta.append(create('span', item.years.replace(/\s*–\s*/g, '–')));
+  const caption = create('span');
+  caption.className = 'caption';
+  caption.append(name, meta);
+  button.append(cover, caption);
+  row.append(button);
+
+  const menu = create('details');
+  menu.className = 'dropdown card-actions';
+  const toggle = create('summary');
+  toggle.append(icon('more'));
+  toggle.setAttribute('aria-label', 'Actions for ' + item.title);
+  toggle.title = 'More actions';
+  const options = create('div');
+  options.className = 'menu';
+  menu.append(toggle, options);
+  menu.ontoggle = () => {
+    if (!menu.open) return;
+    const rect = toggle.getBoundingClientRect();
+    menu.classList.toggle('align-start', rect.right < options.offsetWidth + 18);
+    menu.classList.toggle('above', rect.bottom + options.offsetHeight + 20 > innerHeight && rect.top > options.offsetHeight);
+  };
+  function addAction(label, glyph, run) {
+    const control = action(label, () => {
+      menu.open = false;
+      toggle.focus({ preventScroll: true });
+      run();
+    });
+    control.prepend(icon(glyph));
+    options.append(control);
+    return control;
+  }
+  if (collection) {
+    if (!inSilo) {
+      const badge = create('span', 'In Silo');
+      badge.className = 'silo-badge';
+      badge.prepend(icon('verified'));
+      row.append(badge);
+    }
+    for (const entry of existing) {
+      addAction(existing.length > 1 ? 'Edit ' + entry.title : 'Edit collection', 'edit', () => openExisting(entry, inSilo ? null : item));
+    }
+  } else {
+    const key = itemKey(item);
+    const box = inputCheck(key, state.selected.has(key), () => {
+      if (box.checked) state.selected.set(key, item);
+      else { state.selected.delete(key); state.drafts.delete(key); }
+      drawQueue();
+      updateQueueLabel();
+    });
+    box.setAttribute('aria-label', 'Queue ' + item.title);
+    box.title = 'Select for bulk queue';
+    box.disabled = Boolean(state.busy);
+    const check = create('label');
+    check.className = 'select-card';
+    check.append(box);
+    row.append(check);
+    addAction('Open collection', 'edit', open);
+    const select = addAction('', 'queue', () => box.click());
+    function updateQueueLabel() {
+      select.replaceChildren(icon('queue'), box.checked ? 'Remove from queue' : 'Add to bulk queue');
+    }
+    updateQueueLabel();
+    select.disabled = box.disabled;
+  }
+  if (thumbnail) addAction('View poster', 'artwork', () => enlargePoster(collection?.image || collection?.thumbnail || item.image || thumbnail, title));
+  if (!inSilo) {
+    const hide = addAction('Hide franchise', 'hide', () => changeHidden(item, true, hide));
+    hide.disabled = !state.hiddenReady;
+  }
+  row.append(menu);
+  return row;
+}
+
 function drawRows() {
   const target = el('franchises');
-  target.replaceChildren();
   const visible = visibleRows();
-  for (const item of visible) {
-    const row = create('div');
-    row.className = 'franchise-row';
-    if (item.provider === 'silo') {
-      row.append(action(item.title, () => openExisting(item), 'row-title'), action('Edit', () => openExisting(item), 'edit'));
-    } else {
-      const existing = matchesFor(item);
-      const key = itemKey(item);
-      const box = inputCheck(key, state.selected.has(key), () => {
-        if (box.checked) state.selected.set(key, item);
-        else { state.selected.delete(key); state.drafts.delete(key); }
-        drawQueue();
+  target.replaceChildren(...visible.map(cardFor));
+  if (state.rows.length && !visible.length) {
+    const message = create('p');
+    message.setAttribute('role', 'status');
+    if (state.libraryError || state.existingError) {
+      const retry = action('Try again', async () => {
+        retry.disabled = true;
+        if (state.libraryError) await loadLibraries();
+        await refreshExisting();
       });
-      box.setAttribute('aria-label', 'Select ' + item.title);
-      box.disabled = Boolean(existing.length) || state.busy;
-      row.append(box, action(item.title, () => openFranchise(item), 'row-title'));
-      row.classList.toggle('active', !!state.current && itemKey(state.current) === key);
-      for (const collection of existing) {
-        const edit = action('In Silo · Edit', () => openExisting(collection, item), 'edit');
-        edit.title = collection.title;
-        row.append(edit);
-      }
-      const hide = action('Hide', () => changeHidden(item, true, hide), 'hide-franchise');
-      hide.setAttribute('aria-label', 'Hide ' + item.title);
-      hide.disabled = !state.hiddenReady;
-      row.append(hide);
+      message.append('Could not check which collections are already in Silo. ', retry);
+    } else if (!state.existingReady) {
+      message.textContent = 'Checking your Silo collections…';
+    } else {
+      const allHidden = state.rows.every(item => state.hidden.has(itemKey(item)));
+      message.textContent = allHidden ? 'All results on this page are hidden. Restore them under Hidden franchises.'
+        : 'No new collections on this page. ' + (state.more ? 'Try the next page or ' : 'To see existing matches, ')
+          + 'turn on “Show collections already in Silo” in Filters.';
     }
-    target.append(row);
+    target.append(message);
   }
-  if (state.rows.length && !visible.length) target.append(create('p', 'No visible results on these pages.'));
+  const filtered = el('show-existing').checked || el('title-language').value !== 'en-nl';
+  el('filters').querySelector('i').hidden = !(state.provider === 'silo' ? el('missing-art').checked : filtered);
+  const count = el('result-count');
+  const total = state.provider === 'silo' || (el('show-existing').checked && !state.hidden.size) ? state.total : null;
+  count.hidden = !visible.length;
+  count.textContent = (total ?? visible.length).toLocaleString();
+  count.title = total == null ? 'Visible on this page' : 'Total results';
   drawQueue();
 }
 function visibleRows() {
   if (state.provider === 'silo') return state.rows;
+  if (!state.existingReady || state.existingError || state.libraryError) return [];
   return state.rows.filter((item) => !state.hidden.has(itemKey(item)) &&
-    (!el('hide-existing').checked || !matchesFor(item).length));
+    (el('show-existing').checked || !matchesFor(item).length));
 }
 
 async function loadHidden() {
@@ -173,8 +329,10 @@ function drawPagination(result) {
 
 async function listFranchises(reset, page = 1) {
   const run = state.franchiseRun = Symbol();
+  el('discover-search').hidden = true;
   for (const button of el('franchise-pages').querySelectorAll('button')) button.disabled = true;
   if (reset) {
+    el('franchise-pages').replaceChildren();
     state.pageCursors = new Map([[1, 0]]);
     state.query = el('franchise-query').value.trim();
     state.sort = el('franchise-sort').value;
@@ -188,7 +346,9 @@ async function listFranchises(reset, page = 1) {
     if (state.provider === 'silo' && state.existingError) throw new Error(state.existingError);
     let result;
     if (state.provider === 'silo') {
-      const items = state.existing.filter((item) => item.browseable !== false && isCurrentKind(item) && item.title.toLowerCase().includes(state.query.toLowerCase()))
+      // Initial collection and library requests finish in refreshExisting.
+      if (!state.existingReady) return;
+      const items = state.existing.filter((item) => (!el('missing-art').checked || !item.hasPoster || !item.hasBackdrop) && item.browseable !== false && isCurrentKind(item) && item.title.toLowerCase().includes(state.query.toLowerCase()))
         .map((item) => ({ ...item, provider: 'silo' }));
       if (state.sort === 'title-asc' || state.sort === 'title-desc') {
         const direction = state.sort === 'title-asc' ? 1 : -1;
@@ -200,13 +360,17 @@ async function listFranchises(reset, page = 1) {
         cursor: state.pageCursors.get(page) ?? 0, sort: state.sort, language: state.language }));
     }
     if (state.franchiseRun !== run) return;
+    state.total = result.total;
+    state.more = result.more;
     state.rows = result.items;
     drawRows();
     drawPagination(result);
-    status('franchise-status', state.rows.length ? '' : result.more ? 'No matches on this page. Choose the next page to continue.' : 'No collections found.');
+    const emptyLibrarySearch = state.provider === 'silo' && state.query && !state.rows.length;
+    el('discover-search').hidden = !emptyLibrarySearch;
+    status('franchise-status', state.rows.length ? '' : emptyLibrarySearch ? 'No matches in My Collections.'
+      : result.more ? 'No matches on this page. Choose the next page to continue.' : 'No collections found.');
     if (!reset) {
-      el('browse-panel').scrollTop = 0;
-      if (matchMedia('(max-width: 1100px)').matches) el('page-title').scrollIntoView({ block: 'start' });
+      window.scrollTo(0, 0);
     }
   } catch (error) {
     if (state.franchiseRun === run) {
@@ -219,7 +383,12 @@ async function listFranchises(reset, page = 1) {
 }
 
 async function refreshExisting() {
-  try { state.existing = await api('collections'); state.existingError = ''; }
+  try {
+    state.existing = await api('collections');
+    indexExisting();
+    state.existingReady = true;
+    state.existingError = '';
+  }
   catch (error) { state.existingError = error.message; }
   drawCollectionHealth();
   if (state.provider === 'silo') await listFranchises(true);
@@ -227,7 +396,7 @@ async function refreshExisting() {
 }
 
 function drawCollectionHealth() {
-  if (!el('collection-health').open) return;
+  if (el('collection-health').hidden || state.provider !== 'silo') return;
   const collections = state.existing.filter(isCurrentKind).sort((a, b) => sortedTitles.compare(a.title, b.title));
   const missing = collections.filter((item) => !item.hasPoster || !item.hasBackdrop);
   status('health-summary', state.existingError || (missing.length + ' of ' + collections.length + ' collections are missing artwork.'));
@@ -298,19 +467,21 @@ function drawCollectionHealth() {
     return row;
   }));
 }
-el('collection-health').ontoggle = drawCollectionHealth;
 el('health-artwork').onchange = drawCollectionHealth;
 
 function openPanel(title, editing) {
-  document.body.classList.add('editor-open');
+  closeMenus();
   el('work-panel').hidden = false;
   el('artwork-panel').hidden = false;
-  el('close-editor').hidden = false;
+  status('selection-title', title);
+  if (!el('editor').open) {
+    state.opener = document.activeElement?.getAttribute('aria-label');
+    el('editor').showModal();
+  }
+  status('editor-title', editing ? 'Edit collection' : 'New collection');
+  for (const pane of document.querySelectorAll('.editor-body, #work-panel, #artwork-panel')) pane.scrollTop = 0;
   state.comparison = new Map();
   drawPosterComparison();
-  el('selection-empty').hidden = true;
-  el('selection').hidden = false;
-  el('poster-tools').hidden = false;
   el('membership').hidden = editing;
   for (const check of el('libraries').querySelectorAll('input')) {
     check.disabled = false;
@@ -352,7 +523,6 @@ function openPanel(title, editing) {
   el('backdrop-field').hidden = true;
   el('include-backdrop').checked = kind === 'movie';
   status('metadata-status', '');
-  status('selection-title', title);
   el('queue-current').textContent = editing ? 'Queue changes' : 'Save to bulk queue';
   el('publish').textContent = editing ? 'Save changes' : 'Add to Silo';
   el('collection-title').value = title;
@@ -362,31 +532,46 @@ function openPanel(title, editing) {
   showPoster(null);
   el('poster-query').value = title.replace(/\s+(?:collection|franchise|universe)$/i, '');
   void listPosters(true);
-  if (matchMedia('(max-width: 1100px)').matches) el('work-panel').scrollIntoView({ block: 'start' });
+  el('close-editor').focus({ preventScroll: true });
 }
 
+for (const button of document.querySelectorAll('[data-jump]')) {
+  button.onclick = () => {
+    const section = el(button.dataset.jump);
+    section.tabIndex = -1;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start' });
+  };
+}
+el('editor').oncancel = event => {
+  event.preventDefault();
+  el('close-editor').click();
+};
 el('close-editor').onclick = () => {
+  if (state.busy) return;
+  el('editor').close();
+  if (state.importLibraries) {
+    for (const check of el('libraries').querySelectorAll('input')) check.checked = state.importLibraries.includes(check.value);
+    state.importLibraries = null;
+  }
   state.current = null;
   state.editing = null;
   state.editFranchise = null;
   state.artworkFranchise = null;
   for (const run of ['editRun', 'metadataRun', 'backdropRun', 'posterRun', 'customPosterRun']) state[run] = null;
   invalidateMatches();
-  if (bulkPage) document.body.classList.remove('editor-open');
-  el('work-panel').hidden = bulkPage;
-  el('artwork-panel').hidden = bulkPage;
-  el('close-editor').hidden = true;
-  el('selection').hidden = true;
-  el('selection-empty').hidden = false;
-  el('poster-tools').hidden = true;
+  el('work-panel').hidden = true;
+  el('artwork-panel').hidden = true;
   el('gallery-link').hidden = true;
   el('tmdb-backdrop').hidden = true;
-  status('selection-title', 'Your collection');
   showPoster(null);
   drawRows();
-  const heading = el(bulkPage ? 'batch-title' : 'page-title');
-  heading.tabIndex = -1;
-  heading.focus();
+  const opener = [...document.querySelectorAll('.open-card, .card-actions summary, .row-title')].find(
+    node => state.opener && node.getAttribute('aria-label') === state.opener
+  );
+  const target = opener ?? el(bulkPage ? 'batch-title' : 'page-title');
+  if (!opener) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
 };
 
 async function openFranchise(item) {
@@ -442,7 +627,7 @@ async function loadMetadata(item) {
     }
     const link = el('metadata-source');
     link.href = metadata.url;
-    link.textContent = metadata.kind === 'tvdb' ? 'Description from TheTVDB'
+    link.textContent = document.body.hasAttribute('data-preview') ? 'Local artwork' : metadata.kind === 'tvdb' ? 'Description from TheTVDB'
       : metadata.kind === 'related' ? `TMDb metadata from ${metadata.title}` : 'Description and backdrop from TMDb';
     link.hidden = false;
     status('metadata-status', '');
@@ -509,6 +694,8 @@ el('load-backdrops').onclick = async () => {
 el('more-backdrops').onclick = appendBackdrops;
 
 async function openExisting(item, franchise = null) {
+  // Keep the import libraries separate from the locked assignment of an existing collection.
+  if (!el('editor').open) state.importLibraries = checked('libraries');
   state.current = null;
   state.editing = null;
   state.editFranchise = null;
@@ -521,6 +708,10 @@ async function openExisting(item, franchise = null) {
     const result = await api('collection?' + params({ id: item.id }));
     if (state.editRun !== run || state.current) return;
     state.editing = result;
+    if (franchise?.url) {
+      el('source-link').href = franchise.url;
+      el('source-link').hidden = false;
+    }
     el('undo-edit').hidden = !result.canUndo;
     state.artworkFranchise = franchise ?? franchiseFromCollection(result);
     el('movie-backdrop-tools').hidden = kind !== 'movie' || !state.artworkFranchise;
@@ -552,7 +743,7 @@ async function openExisting(item, franchise = null) {
       }
     }
     status('detail-status', `Editing Silo collection · ${result.count ?? 0} titles${el('membership').hidden ? '' : ' · Preview library matches to add titles'}`);
-    if (!state.poster) status('poster-label', 'Current artwork will be kept unless you select a replacement.');
+    if (!state.poster) showPoster(null);
     updateActions();
   } catch (error) {
     if (state.editRun === run && !state.current) status('detail-status', error.message);
@@ -640,6 +831,7 @@ async function loadLibraries() {
   try {
     const [libraries, preferences] = await Promise.all([api('libraries'), api('settings')]);
     state.libraries = libraries;
+    state.libraryError = '';
     state.libraryPreference = preferences.libraryIds;
     if (settingsPage) {
       for (const [type, target] of [['movie', 'settings-movies'], ['series', 'settings-tv']]) {
@@ -655,9 +847,10 @@ async function loadLibraries() {
       el('save-settings').disabled = false;
       return;
     }
-    const eligible = libraries.filter((lib) => preferences.libraryIds
-      ? lib.mediaKind === kind && preferences.libraryIds.includes(lib.id)
-      : lib.previewKind === kind);
+    const enabled = libraries.filter(lib => preferences.libraryIds
+      ? lib.mediaKind && preferences.libraryIds.includes(lib.id)
+      : lib.previewKind);
+    const eligible = enabled.filter(lib => lib.mediaKind === kind);
     if (bulkPage) {
       const previous = stored('silo-bulk-libraries-' + kind, []);
       for (const lib of eligible) {
@@ -670,8 +863,10 @@ async function loadLibraries() {
       }
       status('bulk-library-status', eligible.length ? '' : 'No enabled Silo libraries for this media type.');
     }
-    el('order-library').replaceChildren(...eligible.map((lib) => new Option(lib.name, lib.id)));
-    el('sort-collections').disabled = !eligible.length;
+    if (browsePage) {
+      setupLibrarySort(eligible);
+      setupReleaseLibraries(enabled, eligible[0]?.id);
+    }
     drawPresets();
     for (const lib of eligible) {
       const label = create('label');
@@ -679,7 +874,14 @@ async function loadLibraries() {
       el('libraries').append(label);
     }
     status('library-status', eligible.length ? '' : 'No enabled Silo libraries for this media type.');
-  } catch (error) { status(settingsPage ? 'settings-status' : bulkPage ? 'bulk-library-status' : 'library-status', error.message); }
+  } catch (error) {
+    status(settingsPage ? 'settings-status' : bulkPage ? 'bulk-library-status' : 'library-status', error.message);
+    state.libraryError = error.message;
+    if (browsePage) {
+      status('order-status', error.message);
+      status('release-scope', error.message);
+    }
+  }
 }
 el('settings-form').onsubmit = async (event) => {
   event.preventDefault();
@@ -724,68 +926,278 @@ el('delete-preset').onclick = () => {
   el('preset-name').value = '';
   status('preset-status', store(presetKey, [...presets]) ? 'Preset removed.' : 'Preset removed for this session.');
 };
-el('sort-collections').onclick = async () => {
-  const libraryId = el('order-library').value;
-  const button = el('sort-collections');
-  button.disabled = true;
-  status('order-status', 'Sorting collections in Silo…');
-  try {
-    const result = await post('sort-collections', { libraryId, kind });
-    const updated = result.changed ? result.changed + ' groups reordered.' : 'No groups needed reordering.';
-    status('order-status', updated + (result.skipped.length ? ' Groups skipped: ' + result.skipped.join(', ') + '.' : ''));
-  } catch (error) { status('order-status', error.message); }
-  finally { button.disabled = false; }
-};
+const tools = document.querySelectorAll('#collection-tools .tool-toggle');
+for (const toggle of tools) {
+  toggle.onclick = () => {
+    const opening = toggle.getAttribute('aria-expanded') === 'false';
+    for (const other of tools) {
+      const active = opening && other === toggle;
+      other.setAttribute('aria-expanded', String(active));
+      el(other.getAttribute('aria-controls')).hidden = !active;
+    }
+    if (opening && toggle.id === 'health-tool') drawCollectionHealth();
+    if (opening && toggle.id === 'release-tool') void loadReleaseOrder();
+  };
+}
 
-const exclusionPanel = el('collection-sort-exclusions');
+function libraryPicker(choices, toggle, libraries, initialId, onSelection) {
+  const options = libraries.map(lib => {
+    const label = create('label');
+    const input = inputCheck(lib.id, lib.id === initialId, updateSelection);
+    label.append(input, document.createTextNode(lib.name));
+    choices.append(label);
+    return { lib, input };
+  });
+  function updateSelection() {
+    const selected = options.filter(option => option.input.checked).map(option => option.lib);
+    toggle.textContent = selected.length === libraries.length ? 'Clear all' : 'Select all';
+    const summary = libraries.length === 1 ? libraries[0].name : `${selected.length} of ${libraries.length} libraries selected`;
+    onSelection(selected, selected.length ? summary : 'No libraries selected');
+  }
+  toggle.hidden = libraries.length < 2;
+  toggle.onclick = () => {
+    const selectAll = options.some(({ input }) => !input.checked);
+    for (const { input } of options) input.checked = selectAll;
+    updateSelection();
+  };
+  updateSelection();
+}
+
+function setupLibrarySort(libraries) {
+  if (!libraries.length) {
+    status('order-scope', 'No libraries enabled');
+    status('order-status', 'Enable a library in Settings to sort its collections.');
+    return;
+  }
+  const choices = el('order-libraries');
+  const toggle = el('toggle-order-libraries');
+  const button = el('sort-collections');
+  const results = el('order-results');
+  let targets;
+  libraryPicker(choices, toggle, libraries, libraries[0].id, (selected, summary) => {
+    targets = selected;
+    const count = targets.length;
+    status('order-scope', summary);
+    status('order-status', count ? '' : 'Select at least one library.');
+    button.textContent = count ? `Apply A–Z to ${count} ${count === 1 ? 'library' : 'libraries'}` : 'Apply A–Z';
+    button.disabled = !count;
+    results.replaceChildren();
+  });
+  button.onclick = async () => {
+    if (!targets.length || button.disabled) return;
+    choices.disabled = toggle.disabled = button.disabled = true;
+    results.replaceChildren();
+    try {
+      // Each request uses Silo's own group order and version for one library.
+      for (const [index, { id, name }] of targets.entries()) {
+        status('order-status', `Sorting ${name} (${index + 1} of ${targets.length})…`);
+        const row = create('li');
+        row.append(create('strong', name));
+        try {
+          const { changed, skipped } = await post('sort-collections', { libraryId: id, kind });
+          const summary = changed ? `${changed} ${changed === 1 ? 'group' : 'groups'} sorted`
+            : skipped.length ? 'No groups changed' : 'Already in A–Z order';
+          if (skipped.length) row.className = 'warning';
+          row.append(create('span', summary + (skipped.length ? ' · Skipped ' + skipped.join(', ') : '')));
+        } catch (error) {
+          row.className = 'warning';
+          row.append(create('span', 'Could not sort. ' + error.message));
+        }
+        results.append(row);
+      }
+    } finally {
+      status('order-status', '');
+      choices.disabled = toggle.disabled = button.disabled = false;
+    }
+  };
+  el('order-actions').hidden = false;
+}
+
+const editExclusions = el('collection-sort-exclusions');
+const exclusionPanel = el('exclusion-editor');
 const exclusionList = el('collection-sort-exclusion-list');
 const saveExclusions = el('save-collection-sort-exclusions');
 const sortMedia = el('sort-collection-media');
-let loadingExclusions = false;
-exclusionPanel.ontoggle = async () => {
-  if (!exclusionPanel.open || !exclusionList.hidden || loadingExclusions) return;
-  loadingExclusions = true;
-  status('collection-sort-exclusion-status', 'Loading Silo collections…');
+const releaseLibraries = el('release-libraries');
+const toggleRelease = el('toggle-release-libraries');
+let releaseBusy = false;
+let releaseIds = new Set();
+let releaseCollections;
+let savedExclusions = new Set();
+let draftExclusions;
+
+function setupReleaseLibraries(libraries, initialId) {
+  if (!libraries.length) {
+    status('release-summary', 'No libraries enabled');
+    status('release-scope', 'Enable a library in Settings to sort its titles.');
+    return;
+  }
+  releaseLibraries.hidden = false;
+  libraryPicker(releaseLibraries, toggleRelease, libraries, initialId, (selected, summary) => {
+    releaseIds = new Set(selected.map(lib => lib.id));
+    status('release-summary', summary);
+    status('media-order-status', '');
+    if (releaseCollections) {
+      if (draftExclusions) drawExclusions();
+      else showReleaseScope();
+    }
+  });
+  if (!el('release-order').hidden) void loadReleaseOrder();
+}
+
+function inReleaseScope(item) {
+  return item.libraryIds.some(id => releaseIds.has(id));
+}
+function sharedOutsideSelection(item) {
+  return item.libraryIds.some(id => !releaseIds.has(id));
+}
+function showReleaseScope() {
+  const scope = releaseCollections.filter(inReleaseScope);
+  const exclusions = draftExclusions ?? savedExclusions;
+  const included = scope.filter(item => !exclusions.has(item.id));
+  const skipped = scope.length - included.length;
+  const shared = included.filter(sharedOutsideSelection).length;
+  const count = included.length === 1 ? '1 collection' : included.length + ' collections';
+  status('release-scope', !releaseIds.size ? 'Select at least one library.'
+    : !scope.length ? 'No collections in the selected libraries.' : count + ' to sort · ' + skipped + ' skipped');
+  el('release-shared').hidden = !shared;
+  status('release-shared', (shared === 1 ? '1 collection also appears' : shared + ' collections also appear')
+    + ' in other libraries. Their order will change there too.');
+  editExclusions.textContent = skipped ? 'Edit skipped collections' : 'Choose collections to skip';
+  editExclusions.disabled = releaseBusy || !scope.length;
+  sortMedia.textContent = releaseIds.size ? `Apply oldest first to ${releaseIds.size} ${releaseIds.size === 1 ? 'library' : 'libraries'}` : 'Apply oldest first';
+  sortMedia.disabled = releaseBusy || !included.length || !!draftExclusions;
+}
+
+function setReleaseBusy(busy) {
+  releaseBusy = releaseLibraries.disabled = toggleRelease.disabled = busy;
+  editExclusions.disabled = sortMedia.disabled = true;
+  if (!busy && releaseCollections) showReleaseScope();
+}
+
+async function loadReleaseOrder() {
+  if (releaseBusy || draftExclusions || releaseLibraries.hidden) return;
+  setReleaseBusy(true);
+  el('release-shared').hidden = true;
+  status('release-scope', 'Checking collections…');
+  status('media-order-status', '');
   try {
     const [collections, excludedIds] = await Promise.all([api('collections'), api('collection-sort-exclusions')]);
-    const excluded = new Set(excludedIds);
-    for (const { id, title } of collections.sort((a, b) => sortedTitles.compare(a.title, b.title))) {
-      const label = create('label');
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.value = id;
-      checkbox.checked = excluded.has(id);
-      label.append(checkbox, document.createTextNode(title));
-      exclusionList.append(label);
-    }
-    exclusionList.hidden = !collections.length;
-    saveExclusions.disabled = sortMedia.disabled || !collections.length;
-    status('collection-sort-exclusion-status', collections.length ? '' : 'No Silo collections found.');
-  } catch (error) { status('collection-sort-exclusion-status', error.message); }
-  finally { loadingExclusions = false; }
+    releaseCollections = collections.sort((a, b) => sortedTitles.compare(a.title, b.title));
+    savedExclusions = new Set(excludedIds);
+    setReleaseBusy(false);
+  } catch (error) {
+    releaseBusy = false;
+    releaseCollections = undefined;
+    status('release-scope', error.message + ' Reopen this panel to retry.');
+  }
+}
+
+function filterExclusions() {
+  const query = el('exclusion-query').value.trim().toLowerCase();
+  const checkedOnly = el('only-excluded').checked;
+  const sharedOnly = el('only-shared').checked;
+  let visible = 0;
+  for (const label of exclusionList.children) {
+    label.hidden = (checkedOnly && !label.firstChild.checked) || (sharedOnly && !label.hasAttribute('data-shared'))
+      || !label.textContent.toLowerCase().includes(query);
+    if (!label.hidden) visible++;
+  }
+  el('exclusion-empty').hidden = visible > 0;
+  exclusionList.hidden = !visible;
+}
+el('exclusion-query').oninput = filterExclusions;
+el('only-excluded').onchange = el('only-shared').onchange = filterExclusions;
+
+function exclusionChanges() {
+  return {
+    addIds: [...draftExclusions].filter(id => !savedExclusions.has(id)),
+    removeIds: [...savedExclusions].filter(id => !draftExclusions.has(id)),
+  };
+}
+
+function updateExclusions() {
+  const { addIds, removeIds } = exclusionChanges();
+  const changes = addIds.length + removeIds.length;
+  showReleaseScope();
+  saveExclusions.disabled = !changes;
+  status('collection-sort-exclusion-status', changes
+    ? changes + (changes === 1 ? ' unsaved change' : ' unsaved changes') : '');
+  filterExclusions();
+}
+exclusionList.onchange = ({ target }) => {
+  if (target.checked) draftExclusions.add(target.value);
+  else draftExclusions.delete(target.value);
+  updateExclusions();
 };
+
+function drawExclusions() {
+  const scope = releaseCollections.filter(inReleaseScope);
+  el('shared-filter').hidden = !scope.some(sharedOutsideSelection);
+  if (el('shared-filter').hidden) el('only-shared').checked = false;
+  const names = new Map(state.libraries.map(lib => [lib.id, lib.name]));
+  exclusionList.replaceChildren(...scope.map(item => {
+    const label = create('label');
+    const text = create('span', item.title);
+    if (sharedOutsideSelection(item)) {
+      label.dataset.shared = '';
+      const others = item.libraryIds.filter(id => !releaseIds.has(id)).map(id => names.get(id) || 'another library');
+      text.append(create('small', 'Also in ' + others.join(', ')));
+    }
+    label.append(inputCheck(item.id, draftExclusions.has(item.id), null), text);
+    return label;
+  }));
+  updateExclusions();
+  exclusionList.scrollTop = 0;
+}
+
+editExclusions.onclick = () => {
+  status('media-order-status', '');
+  draftExclusions = new Set(savedExclusions);
+  el('only-excluded').checked = el('only-shared').checked = false;
+  el('exclusion-query').value = '';
+  editExclusions.setAttribute('aria-expanded', 'true');
+  editExclusions.hidden = sortMedia.hidden = true;
+  exclusionPanel.hidden = false;
+  drawExclusions();
+  el('exclusion-query').focus({ preventScroll: true });
+};
+function closeExclusions() {
+  draftExclusions = undefined;
+  exclusionPanel.hidden = true;
+  editExclusions.setAttribute('aria-expanded', 'false');
+  editExclusions.hidden = sortMedia.hidden = false;
+  showReleaseScope();
+  editExclusions.focus({ preventScroll: true });
+}
+el('cancel-exclusions').onclick = closeExclusions;
 saveExclusions.onclick = async () => {
-  saveExclusions.disabled = sortMedia.disabled = exclusionList.disabled = true;
+  setReleaseBusy(true);
+  saveExclusions.disabled = exclusionList.disabled = el('cancel-exclusions').disabled = true;
+  status('collection-sort-exclusion-status', 'Saving selection…');
   try {
-    await post('collection-sort-exclusions', { excludedIds: checked(exclusionList.id) });
-    status('collection-sort-exclusion-status', 'Exclusions saved.');
-  } catch (error) { status('collection-sort-exclusion-status', error.message); }
-  finally { saveExclusions.disabled = sortMedia.disabled = exclusionList.disabled = false; }
+    savedExclusions = new Set(await post('collection-sort-exclusions', exclusionChanges()));
+    status('media-order-status', 'Selection saved.');
+    closeExclusions();
+  } catch (error) {
+    status('collection-sort-exclusion-status', error.message);
+  } finally {
+    saveExclusions.disabled = exclusionList.disabled = el('cancel-exclusions').disabled = false;
+    setReleaseBusy(false);
+  }
 };
 
 sortMedia.onclick = async () => {
-  sortMedia.disabled = saveExclusions.disabled = true;
-  status('media-order-status', 'Sorting movies and shows inside Silo collections…');
+  if (sortMedia.disabled || draftExclusions || !releaseIds.size) return;
+  setReleaseBusy(true);
+  status('media-order-status', 'Sorting movies and shows by release date…');
   try {
-    const { changed, unchanged, excluded, failed } = await post('sort-collection-media', {});
-    const summary = `Updated ${changed} collections. Already sorted: ${unchanged}. Excluded: ${excluded}.`;
+    const { changed, unchanged, excluded, failed } = await post('sort-collection-media', { libraryIds: [...releaseIds] });
+    const summary = `${changed} updated · ${unchanged} already sorted · ${excluded} skipped`;
     const problems = failed.map(({ title, reason }) => `${title} (${reason})`).join(', ');
-    status('media-order-status', failed.length ? `${summary} Failed: ${problems}` : summary);
+    status('media-order-status', failed.length ? `${summary} · Could not sort ${problems}` : summary);
   } catch (error) { status('media-order-status', error.message); }
-  finally {
-    sortMedia.disabled = false;
-    saveExclusions.disabled = exclusionList.hidden;
-  }
+  finally { setReleaseBusy(false); }
 };
 
 function closeManualMatch() {
@@ -851,7 +1263,7 @@ el('preview').onclick = async () => {
 };
 
 function posterImage(poster) {
-  return Object.assign(create('img'), { src: poster.image, alt: poster.title, loading: 'lazy', decoding: 'async' });
+  return Object.assign(create('img'), { src: poster.thumbnail || poster.image, alt: poster.title, loading: 'lazy', decoding: 'async' });
 }
 function drawPosterComparison() {
   const posters = [...state.comparison.values()];
@@ -871,6 +1283,10 @@ function drawPosterComparison() {
     return card;
   }));
 }
+el('reset-poster').onclick = () => {
+  el('custom-poster-url').value = '';
+  showPoster(null);
+};
 function showPoster(poster) {
   if (!poster?.customUrl) {
     state.customPosterRun = null;
@@ -878,9 +1294,21 @@ function showPoster(poster) {
     status('custom-poster-status', '');
   }
   state.poster = poster;
-  el('chosen-poster').replaceChildren(...(poster?.image ? [Object.assign(posterImage(poster), { loading: 'eager', fetchPriority: 'high' })] : []));
+  const art = poster || state.editing;
+  const image = art?.image || art?.thumbnail;
+  el('reset-poster').hidden = !poster;
+  status('reset-poster', state.editing ? 'Keep original poster' : 'Clear selection');
+  const chosen = el('chosen-poster');
+  chosen.replaceChildren();
+  if (image) {
+    const view = action('', () => enlargePoster(image, art.title), 'enlarge');
+    view.setAttribute('aria-label', 'View poster');
+    view.append(Object.assign(posterImage(art), { loading: 'eager', fetchPriority: 'high' }));
+    chosen.append(view);
+  } else chosen.append(icon('artwork'));
   if (poster?.customUrl && !poster.image) void restorePosterPreview(poster);
   status('poster-label', poster ? `${poster.title} · ${poster.creator}` : (state.editing ? 'Keeping current artwork' : 'No poster selected'));
+  el('poster-guidance').hidden = Boolean(poster || !state.current);
   for (const element of el('posters').querySelectorAll('button[data-id]')) element.setAttribute('aria-pressed', String(element.dataset.id === poster?.id));
   updateActions();
 }
@@ -954,7 +1382,7 @@ async function listPosters(reset) {
       const button = action('', () => showPoster(poster));
       button.dataset.id = poster.id;
       button.setAttribute('aria-pressed', String(state.poster?.id === poster.id));
-      button.append(posterImage(poster), create('span', poster.title), create('small', poster.creator));
+      button.append(Object.assign(posterImage(poster), { alt: '' }), create('span', poster.title), create('small', poster.creator));
       const card = create('div');
       card.className = 'poster-card';
       const compare = action('Compare', () => {
@@ -1073,7 +1501,7 @@ async function syncServerQueue() {
   if (queueSnapshot() !== lastSavedQueue) void syncServerQueue();
 }
 
-for (const id of ['bulk-page', 'movies-page', 'tv-page', 'movie-queue-page', 'tv-queue-page', 'queue-browse-link', 'settings-page']) {
+for (const id of ['bulk-page', 'movies-page', 'tv-page', 'movie-queue-page', 'tv-queue-page', 'queue-browse-link', 'settings-page', 'new-collection', 'review-queue']) {
   el(id).addEventListener('click', async (event) => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
       (lastSavedQueue === queueSnapshot() && !queueWrite)) return;
@@ -1098,6 +1526,7 @@ function drawQueue() {
   all.checked = available.length > 0 && visibleSelected === available.length;
   all.indeterminate = visibleSelected > 0 && visibleSelected < available.length;
   all.disabled = !available.length || !!state.busy;
+  el('selection-bar').hidden = !state.selected.size || state.provider === 'silo';
   status('selection-count', `${state.selected.size} selected`);
   const total = state.selected.size + state.edits.size;
   const count = el('nav-queue-count');
@@ -1115,7 +1544,7 @@ function drawQueue() {
     const remove = action('Remove', () => { state.selected.delete(key); state.drafts.delete(key); drawQueue(); });
     remove.setAttribute('aria-label', 'Remove queued franchise ' + item.title);
     remove.disabled = !!state.busy;
-    row.append(action(draft?.title ?? item.title, () => openFranchise(item), 'row-title'),
+    row.append(previewArt(draft?.poster?.image || item.thumbnail, item.title), action(draft?.title ?? item.title, () => openFranchise(item), 'row-title'),
       create('small', draft?.error ?? (ready(draft) ? 'Ready' : draft ? 'Needs a poster and 2 titles in one library' : 'Needs preparation')), remove);
     queue.append(row);
   }
@@ -1125,7 +1554,7 @@ function drawQueue() {
     const remove = action('Remove', () => { state.edits.delete(id); drawQueue(); });
     remove.setAttribute('aria-label', 'Remove queued edit for ' + draft.payload.title);
     remove.disabled = !!state.busy;
-    row.append(action(draft.payload.title, () => openExisting(draft.collection, draft.franchise), 'row-title'),
+    row.append(previewArt(draft.poster?.image || draft.collection.thumbnail, draft.payload.title), action(draft.payload.title, () => openExisting(draft.collection, draft.franchise), 'row-title'),
       create('small', draft.error ?? 'Edit ready'), remove);
     queue.append(row);
   }
@@ -1334,7 +1763,8 @@ el('publish').onclick = async () => {
       invalidateMatches();
     }
     if ((item && item === state.current) || (editing && editing.id === state.editing?.id)) {
-      status('publish-status', [`Saved “${result.title}” in Silo.`,
+      status('publish-status', [document.body.hasAttribute('data-preview')
+        ? `Saved “${result.title}” in the local preview.` : `Saved “${result.title}” in Silo.`,
         result.synced ? 'Silo will sync it with TMDb daily.' : '',
         editing && result.added != null ? `${result.added} new titles added.` : '',
         result.skippedLibraries?.length ? `Skipped libraries with fewer than two titles: ${result.skippedLibraries.join(', ')}.` : '',
@@ -1365,14 +1795,41 @@ el('all-posters').onclick = () => { el('poster-query').value = ''; listPosters(t
 el('poster-source').onchange = () => listPosters(true);
 el('more-posters').onclick = () => { state.posterPage++; listPosters(false); };
 el('poster-form').onsubmit = (event) => { event.preventDefault(); listPosters(true); };
-el('franchise-form').onsubmit = (event) => { event.preventDefault(); listFranchises(true); };
+let searchTimer;
+el('franchise-form').onsubmit = (event) => {
+  event.preventDefault();
+  clearTimeout(searchTimer);
+  listFranchises(true);
+};
+el('franchise-query').oninput = () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => listFranchises(true), 300);
+};
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || !browsePage || event.metaKey || event.ctrlKey || event.altKey ||
+      document.querySelector('dialog[open]') || event.target.matches('input,textarea,select')) return;
+  event.preventDefault();
+  el('franchise-query').focus();
+});
+el('missing-art').onchange = () => listFranchises(true);
+el('reset-filters').onclick = () => {
+  if (state.provider === 'silo') el('missing-art').checked = false;
+  else {
+    el('show-existing').checked = false;
+    el('title-language').value = 'en-nl';
+    store('silo-title-language-' + kind, 'en-nl');
+    store('silo-show-existing', false);
+  }
+  closeMenus();
+  listFranchises(true);
+};
 el('franchise-sort').onchange = () => listFranchises(true);
 el('title-language').onchange = () => {
   store('silo-title-language-' + kind, el('title-language').value);
   listFranchises(true);
 };
-el('hide-existing').onchange = () => {
-  try { localStorage.setItem('silo-hide-existing', String(el('hide-existing').checked)); } catch {}
+el('show-existing').onchange = () => {
+  store('silo-show-existing', el('show-existing').checked);
   drawRows();
 };
 el('collection-title').oninput = () => { status('selection-title', el('collection-title').value || 'Your collection'); updateActions(); };
@@ -1393,39 +1850,99 @@ el('sync-tmdb').onchange = (event) => {
   if (state.matches.length) renderMatches(state.matches, checked('matches'));
   else updateActions();
 };
-for (const button of document.querySelectorAll('[data-provider]')) {
-  button.hidden = kind === 'series' && button.dataset.provider === 'tmdb';
-  button.setAttribute('aria-pressed', String(button.dataset.provider === state.provider));
-  button.onclick = () => {
-    state.provider = button.dataset.provider;
-    updateSortOptions();
-    for (const other of document.querySelectorAll('[data-provider]')) other.setAttribute('aria-pressed', String(button === other));
-    listFranchises(true);
+const discoverTab = el('discover-tab');
+const collectionsTab = el('collections-tab');
+const providerSelect = el('franchise-provider');
+providerSelect.value = discoverProvider;
+el('movie-source').hidden = kind === 'series';
+el('tv-source').hidden = kind !== 'series';
+const compactSearch = matchMedia('(max-width: 380px)');
+function updateSearchLabel() {
+  const query = el('franchise-query');
+  const mine = state.provider === 'silo';
+  const source = providerSelect.selectedOptions[0].textContent;
+  query.placeholder = compactSearch.matches ? 'Search…' : mine ? 'Search my collections…' : 'Search franchises…';
+  query.setAttribute('aria-label', mine ? 'Search my collections' : 'Search ' + source + ' franchises');
+}
+compactSearch.addEventListener('change', updateSearchLabel);
+
+// Each tab keeps its own search. Switching discovery sources reuses the query.
+const searches = new Map();
+function switchTab(tab, query) {
+  const active = state.provider === 'silo' ? collectionsTab : discoverTab;
+  if (tab === active) return;
+  clearTimeout(searchTimer);
+  searches.set(active, { query: el('franchise-query').value, sort: el('franchise-sort').value });
+  el('franchise-query').value = query ?? searches.get(tab)?.query ?? '';
+  el('franchise-sort').value = searches.get(tab)?.sort ?? 'default';
+  state.provider = tab === collectionsTab ? 'silo' : providerSelect.value;
+  status('hidden-status', '');
+  updateBrowseControls();
+  listFranchises(true);
+}
+for (const tab of [discoverTab, collectionsTab]) {
+  tab.onclick = () => switchTab(tab);
+  tab.onkeydown = event => {
+    let next;
+    if (event.key === 'Home') next = discoverTab;
+    else if (event.key === 'End') next = collectionsTab;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next = tab === discoverTab ? collectionsTab : discoverTab;
+    else return;
+    event.preventDefault();
+    switchTab(next);
+    next.focus();
   };
 }
-function updateSortOptions() {
+el('discover-search').onclick = () => {
+  switchTab(discoverTab, el('franchise-query').value);
+  el('franchise-query').focus();
+};
+providerSelect.onchange = () => {
+  clearTimeout(searchTimer);
+  state.provider = providerSelect.value;
+  updateBrowseControls();
+  listFranchises(true);
+};
+function updateBrowseControls() {
+  const mine = state.provider === 'silo';
+  const active = mine ? collectionsTab : discoverTab;
+  for (const tab of [discoverTab, collectionsTab]) {
+    tab.setAttribute('aria-selected', String(tab === active));
+    tab.tabIndex = tab === active ? 0 : -1;
+  }
+  el('franchises').setAttribute('aria-labelledby', active.id);
+  el('discovery-source').hidden = mine;
+  updateSearchLabel();
+  const url = new URL(location.href);
+  if (mine) url.searchParams.set('tab', 'collections');
+  else url.searchParams.delete('tab');
+  if (kind === 'movie' && providerSelect.value === 'tvdb') url.searchParams.set('source', 'tvdb');
+  else url.searchParams.delete('source');
+  window.history.replaceState(null, '', url);
+  el('movies-page').href = '/movies' + (mine ? '?tab=collections' : '');
+  el('tv-page').href = '/tv' + (mine ? '?tab=collections' : '');
   const available = state.provider === 'tvdb';
   el('sort-popular').hidden = !available;
   el('sort-popular').disabled = !available;
   if (!available && el('franchise-sort').value === 'popular') el('franchise-sort').value = 'default';
-  el('hide-existing-field').hidden = state.provider === 'silo';
-  el('title-language-field').hidden = state.provider === 'silo';
+  el('missing-art-field').hidden = !mine;
+  el('show-existing-field').hidden = mine;
+  el('title-language-field').hidden = mine;
   drawHidden();
-  el('silo-order').hidden = state.provider !== 'silo';
-  el('collection-health').hidden = state.provider !== 'silo';
-  if (state.provider === 'silo') drawCollectionHealth();
+  el('collection-tools').hidden = !mine;
+  if (mine) drawCollectionHealth();
 }
-updateSortOptions();
+if (browsePage) updateBrowseControls();
 document.body.classList.toggle('bulk-page', bulkPage);
-document.body.classList.toggle('editor-open', browsePage);
+el('review-queue').href = queuePath;
 el('bulk-page').href = queuePath;
 el('browse-panel').hidden = !browsePage;
 el('bulk-panel').hidden = !bulkPage;
 el('settings-panel').hidden = !settingsPage;
-el('work-panel').hidden = !browsePage;
-el('artwork-panel').hidden = !browsePage;
+
 el(settingsPage ? 'settings-page' : bulkPage ? 'bulk-page' : kind === 'series' ? 'tv-page' : 'movies-page').setAttribute('aria-current', 'page');
-status('page-title', kind === 'series' ? 'TV Franchises' : 'Movie Franchises');
+status('page-title', kind === 'series' ? 'TV franchises' : 'Movie franchises');
+document.title = el(settingsPage ? 'settings-title' : 'page-title').textContent + ' · Silo Franchises';
 if (bulkPage) {
   el('queue-browse-link').href = browsePath;
   el(kind === 'series' ? 'tv-queue-page' : 'movie-queue-page').setAttribute('aria-current', 'page');

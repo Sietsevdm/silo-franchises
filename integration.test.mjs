@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mdblistClient } from './mdblist.mjs';
 import { allowedFranchiseTitle, galleryUrl, parseGallery, parseTVIndex, parseTVListTitles, parseTVMembers, providers } from './providers.mjs';
-import { eligibleCollection, libraryKind, matchMembers, previewKind, selectedLibraryKind, siloClient } from './silo.mjs';
+import { eligibleCollection, libraryKind, matchMembers, previewKind, selectedLibraryKind, siloClient, updateSortExclusions } from './silo.mjs';
 import { publicArtworkUrl } from './remote-artwork.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -140,22 +140,60 @@ test('reads English and Dutch title fields from TheTVDB’s official list transl
   `), { en: 'A & B', nl: 'Een franchise' });
 });
 
-test('TMDb title filtering accepts named English and Dutch translations only', async (t) => {
+test('TMDb localizations, card artwork, release years and editing share a single collection request', async (t) => {
   let count = 0;
   t.mock.method(globalThis, 'fetch', async (url) => {
-    assert.equal(url, 'https://api.themoviedb.org/3/collection/123/translations');
+    assert.equal(url, 'https://api.themoviedb.org/3/collection/123?language=en-US&append_to_response=translations');
     count++;
-    return Response.json({ translations: [
+    return Response.json({ poster_path: '/poster.jpg', name: 'US title',
+      parts: [{ id: 1, release_date: '2021-12-01' }, { id: 2, release_date: '1997-08-15' }, { id: 3 }],
+      translations: { translations: [
       { iso_639_1: 'en', iso_3166_1: 'GB', data: { title: 'UK title' } },
       { iso_639_1: 'en', iso_3166_1: 'US', data: { title: 'US title' } },
       { iso_639_1: 'nl', iso_3166_1: 'NL', data: { name: 'Nederlandse titel' } },
       { iso_639_1: 'fr', iso_3166_1: 'FR', data: { title: 'Titre' } },
-    ] });
+    ] } });
   });
   const source = providers('credential');
-  assert.deepEqual(await source.movieTitles('123'), { en: 'US title', nl: 'Nederlandse titel' });
-  await source.movieTitles('123');
+  assert.deepEqual(await source.movieListing('123'), {
+    titles: { en: 'US title', nl: 'Nederlandse titel' }, count: 3, years: '1997–2021',
+    thumbnail: 'https://image.tmdb.org/t/p/w342/poster.jpg',
+  });
+  assert.equal((await source.details('tmdb:123:movie')).members[0].tmdb, '1');
   assert.equal(count, 1);
+});
+
+test('TMDb falls back to translations when they are not appended and rejects invalid artwork paths', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => url.endsWith('/translations')
+    ? Response.json({ translations: [{ iso_639_1: 'nl', data: { name: 'Titel' } }] })
+    : Response.json({ parts: [{ id: 1, release_date: '2022-01-01' }], poster_path: '//elsewhere.example/poster.jpg' }));
+  assert.deepEqual(await providers('credential').movieListing('10'), {
+    titles: { nl: 'Titel' }, count: 1, years: '2022', thumbnail: undefined,
+  });
+});
+
+test('collection posters use listed Silo artwork, validate the bytes and reject unlisted URLs', async (t) => {
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const target = new URL(url);
+    assert.equal(target.origin, 'https://silo.example');
+    assert.equal(options.headers.Authorization, 'Bearer collection-key');
+    assert.equal(options.redirect, 'error');
+    paths.push(target.pathname);
+    if (target.pathname === '/api/v2/admin/collections') return Response.json({ items: [
+      { id: 'one', poster_url: '/images/1.jpg' }, { id: 'two', poster_url: '/images/invalid.jpg' },
+      { id: 'three', poster_url: 'http://other.example/images/3.jpg' },
+    ] });
+    if (target.pathname === '/images/1.jpg') return new Response(Uint8Array.from([255, 216, 255, 224]));
+    return new Response('<html>Not an image</html>');
+  });
+  const client = siloClient('https://silo.example', 'collection-key');
+  await client.collections();
+  assert.equal((await client.collectionPoster('one')).mime, 'image/jpeg');
+  await assert.rejects(client.collectionPoster('two'), { status: 422 });
+  await assert.rejects(client.collectionPoster('three'), { status: 400 });
+  await assert.rejects(client.collectionPoster('/admin/collections'), { status: 404 });
+  assert.deepEqual(paths, ['/api/v2/admin/collections', '/images/1.jpg', '/images/invalid.jpg']);
 });
 
 test('provider ID matching respects media type and rejects conflicting fallback IDs', () => {
@@ -196,30 +234,94 @@ test('Silo collection ordering updates group order only and skips incomplete ord
   assert.deepEqual(writes, [{ library_id: '1', group_id: null, ordered_ids: ['a', 'z'] }]);
 });
 
-test('bulk release-date sorting updates only collection sort settings and reports conflicts', async (t) => {
+test('release-date exclusion edits preserve other selections, including concurrent changes', async () => {
+  const state = await appState();
+  const save = changes => state.update('settings', 'collection-sort-exclusions', current => updateSortExclusions(current, changes));
+  assert.deepEqual(await save({ excludedIds: ['a', 'a', 'hidden'] }), ['a', 'hidden']);
+  const [, combined] = await Promise.all([
+    save({ addIds: ['b', 'b'], removeIds: ['a'] }),
+    save({ addIds: ['c'], removeIds: [] }),
+  ]);
+  assert.deepEqual(combined, ['hidden', 'b', 'c']);
+  for (const invalid of [{}, { excludedIds: [''] }, { addIds: ['a'], removeIds: ['a'] },
+    { addIds: [null], removeIds: [] }, { excludedIds: [], addIds: ['a'], removeIds: [] }]) {
+    await assert.rejects(save(invalid), { status: 400 });
+  }
+  assert.deepEqual(await state.get('settings', 'collection-sort-exclusions'), combined);
+  assert.deepEqual(await save({ addIds: [], removeIds: ['c'] }), ['hidden', 'b']);
+  assert.deepEqual(await save({ excludedIds: [] }), []);
+});
+
+test('release-date sorting requires a nonempty selection of enabled, visible movie or TV libraries', async (t) => {
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    paths.push(new URL(url).pathname);
+    return Response.json({ items: [
+      { id: 'm', name: 'Movies', enabled: true, type: 'movies' },
+      { id: 'disabled', name: 'TV', enabled: false, type: 'series' },
+      { id: 'hidden', name: 'Movies Anime', enabled: true, type: 'movies' },
+      { id: 'music', name: 'Music', enabled: true, type: 'music' },
+    ] });
+  });
+  const silo = siloClient('https://silo.example', 'fake');
+  for (const libraryIds of [undefined, [], 'm', ['m', null], ['m', ' ']]) {
+    await assert.rejects(silo.sortCollectionMediaByReleaseDate({ libraryIds }), { status: 400 });
+  }
+  assert.deepEqual(paths, []);
+  for (const options of [
+    { libraryIds: ['m', 'missing'] }, { libraryIds: ['disabled'] }, { libraryIds: ['hidden'] },
+    { libraryIds: ['music'], enabledLibraryIds: ['music'] }, { libraryIds: ['m'], enabledLibraryIds: [] },
+    { libraryIds: ['m', 'hidden'], enabledLibraryIds: ['m'] },
+  ]) {
+    await assert.rejects(silo.sortCollectionMediaByReleaseDate(options), { status: 400 });
+  }
+  assert.ok(paths.every(path => path === '/api/v2/libraries'));
+});
+
+test('release-date sorting updates shared collections once, honors exclusions and reports conflicts', async (t) => {
   const writes = [];
+  const reads = [];
+  const shared = { id: 'movies', title: 'Movies', library_ids: ['other', 'm', 'uhd'] };
+  const items = [
+    shared, shared,
+    { id: 'sorted', title: 'Sorted', library_id: 'm', sort_config: { field: 'release_date', order: 'asc' } },
+    { id: 'tv', title: 'TV', library_id: 't' },
+    { id: 'excluded', title: 'Excluded', library_ids: ['m', 'uhd'] },
+    { id: 'unselected', title: 'Unselected', library_ids: ['other'] },
+    { id: 'unassigned', title: 'Unassigned' },
+    { id: 'moved', title: 'Moved', library_ids: ['m'] },
+  ];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const path = new URL(url).pathname;
-    if (path.endsWith('/collections')) return Response.json({ items: [
-      { id: 'movies', title: 'Movies' },
-      { id: 'sorted', title: 'Sorted', sort_config: { field: 'release_date', order: 'asc' } },
-      { id: 'tv', title: 'TV' },
-      { id: 'excluded', title: 'Excluded' },
+    if (path.endsWith('/libraries')) return Response.json({ items: [
+      { id: 'm', name: 'Movies', type: 'movies', enabled: true },
+      { id: 'uhd', name: 'Movies 4K Special Editions', type: 'movies', enabled: true },
+      { id: 't', name: 'TV', type: 'series', enabled: true },
+      { id: 'other', name: 'Other', type: 'movies', enabled: true },
     ] });
-    assert.ok(!path.endsWith('/excluded'));
-    if (options.method === 'GET') return Response.json({ sort_config: { field: 'title', order: 'asc' } },
-      { headers: { ETag: '"original"' } });
+    if (path.endsWith('/collections')) return Response.json({ items });
+    const id = path.split('/').at(-1);
+    if (options.method === 'GET') {
+      reads.push(id);
+      const current = id === 'moved' ? { library_ids: ['other'] } : items.find(item => item.id === id);
+      return Response.json({ ...current, sort_config: { field: 'title', order: 'asc', extra: true } },
+        { headers: { ETag: '"original"' } });
+    }
     assert.equal(options.method, 'PATCH');
     assert.equal(options.headers['If-Match'], '"original"');
     writes.push([path.split('/').at(-1), JSON.parse(options.body)]);
     return path.endsWith('/tv') ? new Response(null, { status: 412 }) : Response.json({});
   });
-  const result = await siloClient('https://silo.example', 'fake').sortCollectionMediaByReleaseDate(['excluded']);
+  const result = await siloClient('https://silo.example', 'fake').sortCollectionMediaByReleaseDate({
+    libraryIds: ['m', 't', 'uhd', 'm'], enabledLibraryIds: ['m', 't', 'uhd', 'other'],
+    excludedIds: ['excluded', 'unselected'],
+  });
   assert.equal(result.changed, 1);
   assert.equal(result.unchanged, 1);
   assert.equal(result.excluded, 1);
-  assert.deepEqual(result.failed.map(({ title }) => title), ['TV']);
-  assert.deepEqual(writes, ['movies', 'tv'].map((id) => [id, { sort_config: { field: 'release_date', order: 'asc' } }]));
+  assert.deepEqual(result.failed.map(({ title }) => title), ['TV', 'Moved']);
+  assert.deepEqual(reads, ['movies', 'tv', 'moved']);
+  assert.deepEqual(writes, ['movies', 'tv'].map((id) => [id, { sort_config: { field: 'release_date', order: 'asc', extra: true } }]));
 });
 
 test('import planning detects title collisions without writing collections', async (t) => {

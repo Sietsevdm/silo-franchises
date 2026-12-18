@@ -2,7 +2,8 @@ import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { allowedFranchiseTitle, AppError, galleryUrl, normalize, posterSources, providers } from './providers.mjs';
-import { eligibleCollection, imageType, libraryKind, matchMembers, previewKind, selectedLibraryKind, siloClient } from './silo.mjs';
+import { collectionLibraryIds, eligibleCollection, imageType, libraryKind, matchMembers, previewKind, selectedLibraryKind,
+  siloClient, updateSortExclusions } from './silo.mjs';
 import { downloadPublicArtwork, publicArtworkUrl } from './remote-artwork.mjs';
 import { posterCache } from './poster-cache.mjs';
 import { appState } from './app-state.mjs';
@@ -89,22 +90,27 @@ async function refreshRequests() {
 setInterval(() => void refreshRequests(), 5 * 60 * 1000).unref();
 const publicCollection = (item) => ({
   id: item.id, title: item.title, description: item.description ?? '', sourceUrl: item.source_url,
-  libraryIds: item.library_ids?.length ? item.library_ids : [item.library_id].filter(Boolean),
+  libraryIds: collectionLibraryIds(item),
   count: item.item_count, kind: item.collection_type,
   titleSort: item.sort_config?.field === 'title' && item.sort_config?.order === 'asc',
   browseable: allowedFranchiseTitle(item.title),
   hasPoster: Boolean(item.poster_url && !item.poster_is_collage),
+  thumbnail: item.poster_url ? '/api/collection-poster?' + new URLSearchParams({
+    id: item.id, v: digest(JSON.stringify([item.poster_url, item.updated_at])).toString('hex').slice(0, 16),
+  }) : undefined,
   hasBackdrop: Boolean(item.backdrop_url),
   syncStatus: item.last_sync_status,
 });
 const assets = new Map(await Promise.all([
   ...['/', '/movies', '/tv', '/bulk', '/bulk/movies', '/bulk/tv', '/settings'].map((path) => [path, 'index.html', 'text/html']),
   ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
+  ['/ui.js', 'ui.js', 'text/javascript'], ['/mark.svg', 'mark.svg', 'image/svg+xml'],
+  ['/fonts/inter-latin.woff2', 'fonts/inter-latin.woff2', 'font/woff2'],
   ['/custom', 'custom.html', 'text/html'], ['/custom.js', 'custom.js', 'text/javascript'],
 ].map(async ([path, name, mime]) => [path, { body: await readFile(new URL('./public/' + name, import.meta.url)), mime }])));
 
 function send(res, status, value, mime = 'application/json') {
-  res.writeHead(status, { 'Content-Type': mime + '; charset=utf-8' });
+  res.writeHead(status, { 'Content-Type': mime.startsWith('font/') ? mime : mime + '; charset=utf-8' });
   res.end(mime === 'application/json' ? JSON.stringify(value) : value);
 }
 
@@ -313,6 +319,36 @@ function localizedItem(item, titles, language) {
   return titles[code] ? { ...item, originalTitle: item.title, title: titles[code], titleLanguage: code } : null;
 }
 
+// Build each exact-title index just once per gallery snapshot. A gallery refresh
+// replaces its array and the old lookup can be garbage-collected with it.
+const galleryLookups = new WeakMap();
+function withThumbnails(page) {
+  if (page.items.every((item) => item.thumbnail)) return page;
+  const galleries = posterSources.map((creator) => posterIndex.get(creator)).filter(Boolean).map((items) => {
+    if (!galleryLookups.has(items)) {
+      const byTitle = new Map();
+      for (const poster of items) {
+        if (typeof poster?.title !== 'string' || typeof poster.image !== 'string') continue;
+        const key = normalize(poster.title);
+        if (key && !byTitle.has(key)) byTitle.set(key, poster.image);
+      }
+      galleryLookups.set(items, byTitle);
+    }
+    return galleryLookups.get(items);
+  });
+  return { ...page, items: page.items.map((item) => {
+    if (item.thumbnail) return item;
+    for (const title of [item.title, item.originalTitle].filter(Boolean)) {
+      const key = normalize(title);
+      for (const gallery of galleries) {
+        const thumbnail = gallery.get(key);
+        if (thumbnail) return { ...item, thumbnail };
+      }
+    }
+    return item;
+  }) };
+}
+
 async function browseCandidates(candidates, cursor, load) {
   const size = 18;
   const matches = [];
@@ -385,6 +421,12 @@ createServer(async (req, res) => {
         return send(res, 200, { total: matches.length, items: matches.slice(0, 50).map(customTitle) });
       }
       if (path === '/api/collections') return send(res, 200, (await silo.collections()).map(publicCollection));
+      if (path === '/api/collection-poster') {
+        const { image, mime } = await silo.collectionPoster(collectionId(input.get('id')));
+        res.writeHead(200, { 'Content-Type': mime, 'Content-Length': image.length,
+          'Cache-Control': 'private, max-age=120', 'Cross-Origin-Resource-Policy': 'same-origin' });
+        return res.end(image);
+      }
       if (path === '/api/collection-sort-exclusions') {
         return send(res, 200, await state.get('settings', 'collection-sort-exclusions') ?? []);
       }
@@ -442,18 +484,25 @@ createServer(async (req, res) => {
         }
         if (provider === 'tvdb' && ['movie', 'series'].includes(kind)) {
           const candidates = filter(await source.tvIndex(), query, 1, Number.MAX_SAFE_INTEGER, sort).items;
-          return send(res, 200, await browseCandidates(candidates, cursor, async (item) => {
+          const result = await browseCandidates(candidates, cursor, async (item) => {
             const list = await source.tvList(item.id);
-            return list.items.some((member) => member.type === kind) ? localizedItem(item, list.titles, language) : null;
-          }));
+            const count = list.items.filter((member) => member.type === kind).length;
+            return count ? localizedItem({ ...item, count }, list.titles, language) : null;
+          });
+          return send(res, 200, withThumbnails(result));
         }
         if (provider !== 'tmdb' || kind !== 'movie') throw new AppError(400, 'Choose a source for this media type.');
         const index = await source.movieIndex();
-        if (language === 'original') return send(res, 200, filter(index.filter((item) => allowedFranchiseTitle(item.title)),
-          query, number, 48, sort));
+        if (language === 'original') {
+          const result = filter(index.filter((item) => allowedFranchiseTitle(item.title)), query, number, 48, sort);
+          return send(res, 200, withThumbnails(result));
+        }
         const candidates = filter(index, query, 1, Number.MAX_SAFE_INTEGER, sort).items;
-        return send(res, 200, await browseCandidates(candidates, cursor, async (item) =>
-          localizedItem(item, await source.movieTitles(item.id), language)));
+        const result = await browseCandidates(candidates, cursor, async (item) => {
+          const { titles, count, years, thumbnail } = await source.movieListing(item.id);
+          return localizedItem({ ...item, count, years, thumbnail: thumbnail || item.thumbnail }, titles, language);
+        });
+        return send(res, 200, withThumbnails(result));
       }
       if (path === '/api/detail') return send(res, 200, await source.details(key(input.get('provider'), input.get('id'), input.get('kind'))));
       if (path === '/api/metadata') return send(res, 200, await source.metadata(key(input.get('provider'), input.get('id'), input.get('kind'))));
@@ -585,16 +634,18 @@ createServer(async (req, res) => {
       return send(res, 200, await silo.sortCollections(library.id));
     }
     if (req.method === 'POST' && path === '/api/collection-sort-exclusions') {
-      const { excludedIds } = await body(req, 256_000);
-      if (!Array.isArray(excludedIds) || excludedIds.some((id) => typeof id !== 'string' || !id.trim())) {
-        throw new AppError(400, 'Choose valid collection IDs.');
-      }
-      return send(res, 200, await state.update('settings', 'collection-sort-exclusions', () => [...new Set(excludedIds)]));
+      const changes = await body(req, 256_000);
+      const saved = await state.update('settings', 'collection-sort-exclusions', current => updateSortExclusions(current, changes));
+      return send(res, 200, saved);
     }
     if (req.method === 'POST' && path === '/api/sort-collection-media') {
-      await body(req);
-      const excludedIds = await state.get('settings', 'collection-sort-exclusions') ?? [];
-      return send(res, 200, await silo.sortCollectionMediaByReleaseDate(excludedIds));
+      const { libraryIds } = await body(req);
+      const [settings, excludedIds] = await Promise.all([
+        state.get('settings', 'libraries'), state.get('settings', 'collection-sort-exclusions'),
+      ]);
+      return send(res, 200, await silo.sortCollectionMediaByReleaseDate({
+        libraryIds, enabledLibraryIds: settings?.libraryIds, excludedIds,
+      }));
     }
     if (req.method === 'POST' && path === '/api/poster-preview') {
       const data = await body(req);

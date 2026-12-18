@@ -1,46 +1,74 @@
 # Silo Franchises
 
-A free, self-hosted companion to Silo for building and maintaining movie and TV franchise collections.
+Find movie and TV franchises, match them to your libraries, and choose the artwork and order you want in [Silo](https://github.com/Silo-Server/silo-server). Silo Franchises is free and self-hosted.
 
-## Features
+[Quick start](#quick-start) · [Add a collection](#add-a-collection) · [Sort collections and titles](#sort-collections-and-titles) · [Bulk queue](#bulk-queue)
 
-- Browse TMDb movie collections and official TheTVDB lists in a page-numbered editor. Filter by English or Dutch titles, hide franchises, and choose from all enabled movie and TV libraries in Settings.
-- Preview franchise matches across selected libraries, fix ambiguous matches, and save library presets. Franchise imports require at least two distinct titles in an eligible library.
-- Open **Custom collection** to search selected movie and TV libraries and hand-pick titles for a single manual Silo collection. The collection is assigned to the selected libraries and supports an optional poster URL.
-- Browse and compare English-language artwork from ThePosterDB, paste a custom poster URL, or select movie backdrops from TMDb.
-- Create and edit manual collections, or create TMDb-synced movie collections. Sort collection cards A–Z in Silo and undo recent metadata or artwork edits.
-- Prepare, preview, and apply bulk changes on dedicated movie and TV queue pages. Drafts save to the server and can be resumed from another device.
-- Review collection health, request missing titles through Silo Requests, and optionally add them to manual collections once they reach a selected library.
+![Discover showing movie franchises in a poster grid with search and filters](docs/screenshots/discover.jpg)
 
-## Screenshots
-
-The screenshots use fictional collections, libraries, and artwork.
-
-### Collection editor
-
-![Movie franchise editor with collection details, a backdrop, and poster choices](docs/screenshots/editor.jpg)
-
-### Bulk queue
-
-![Movie bulk queue showing library choices and the status of four queued franchises](docs/screenshots/bulk-queue.jpg)
-
-### Library settings
-
-![Library settings with separate checkboxes for movie and TV libraries](docs/screenshots/settings.jpg)
+*The screenshots use sample library data from the local preview. Available artwork and matches depend on your providers and Silo libraries.*
 
 ## Quick start
 
-1. Clone this repository or create a **Git repository** stack in Portainer with `compose.yaml`.
-2. Set `SILO_URL` to your server address, `SILO_API_KEY` to a Silo key with catalog and collection access, and `TMDB_READ_TOKEN` to your TMDb API Read Access Token.
-3. Choose an `APP_PASSWORD` of at least 16 characters. `APP_USER` defaults to `admin`. For local Compose, copy `.env.example` to `.env` and fill in the values before starting.
-4. Use an existing Docker network named `proxy`, or create it with `docker network create proxy`. Deploy the stack or run `docker compose up --build -d`. The app binds to `127.0.0.1:8088` by default. An HTTPS reverse proxy on the `proxy` network can forward to `silo-franchises:8080`.
+You need a running Silo server and Docker.
 
-Set the optional `MDBLIST_API_KEY` environment variable to enable **Search MDBList** in the custom collection editor. Choosing a public list finds matching titles across the enabled movie and TV libraries and selects the libraries that contain matches.
+1. For Docker Compose, clone this repository and copy [.env.example](.env.example) to `.env` in the project directory. For Portainer, create a **Git repository** stack using [compose.yaml](compose.yaml).
+2. Set the required variables below in `.env` or the Portainer stack settings.
+3. If the external Docker network `proxy` doesn't exist, create it with `docker network create proxy`.
+4. Run `docker compose up --build -d` or deploy the Portainer stack.
+5. Open [Silo Franchises](http://127.0.0.1:8088) on the Docker host. Sign in with `APP_USER` (defaults to `admin`) and `APP_PASSWORD`. In **Settings**, choose the movie and TV libraries to use.
 
-The `poster-index` volume stores artwork indexes, drafts, settings, and history. For requests, enable Silo Requests and configure fulfillment in Silo. Set `SILO_REQUEST_API_KEY` to a profile-bound key with the `requests` scope if the collection key lacks permission.
+| Variable | Value |
+| --- | --- |
+| `SILO_URL` | Your Silo server address as seen from the container |
+| `SILO_API_KEY` | A Silo key with catalog and collection access |
+| `TMDB_READ_TOKEN` | Your TMDb API Read Access Token |
+| `APP_PASSWORD` | A password of at least 16 characters for Silo Franchises |
+
+Compose binds to `127.0.0.1:8088` by default. An HTTPS reverse proxy on the `proxy` network can forward to `silo-franchises:8080`. Keep the `poster-index` volume when upgrading to retain artwork indexes, settings, saved exclusions, franchise drafts and edit history.
+
+![Settings with separate checkboxes for movie and TV libraries](docs/screenshots/settings.jpg)
+
+## Add a collection
+
+1. Open **Movies** or **TV shows** and choose **Discover**. Press `/` to search. For movies, search [TMDb](https://www.themoviedb.org/) collections or [TheTVDB](https://thetvdb.com/lists) official lists. TV shows use TheTVDB.
+2. **Discover hides collections already in Silo by default.** To include them, open **Filters** and enable **Show collections already in Silo**. You can also choose English, Dutch or original titles, switch between grid and list views, or hide individual franchises from the three-dot menu.
+3. Open a franchise, choose libraries and select **Preview library matches**. Resolve uncertain matches manually. Each library needs at least two distinct matched titles to receive the collection. Save a library preset to reuse your choices.
+4. Choose a poster, review the details and select **Add to Silo**. For a TMDb movie collection, you can also turn on daily sync with TMDb.
+
+**Discover artwork is a preview.** A title card appears when no cover is available. Compare English-language posters from [ThePosterDB](https://theposterdb.com/) or enter a public HTTPS image URL. You can also browse movie backdrops from TMDb.
+
+![Collection editor with details, library matches and poster choices](docs/screenshots/editor.jpg)
+
+For a hand-picked mix of movies and shows, open **Custom collection**. Select up to 200 titles from your libraries and optionally add a poster. Set `MDBLIST_API_KEY` to enable **Search MDBList** and match a public list to your libraries.
+
+## Sort collections and titles
+
+Open **My Collections** to change the order in Silo. The dropdown beside **Filters** only changes your view in this app.
+
+| What you want to arrange | Which control to use |
+| --- | --- |
+| Collection cards within each group | **Sort collections A–Z**. Check one or more libraries for the current media type, or choose **Select all**. Apply once to see a result for each library. |
+| Movies and shows inside collections | **Sort titles by release date**. Check the movie and TV libraries you want to include. Review the counts and choose **Apply oldest first**. |
+
+To keep a collection in its current order, open **Choose collections to skip**, search by name, check the collection and select **Save selection**. The app remembers these exclusions across libraries for future release-date sorts. Saving the selection alone leaves the order unchanged.
+
+**Shared collections have one title order in Silo.** If a collection appears in Movies and 4K Movies, sorting it through Movies also changes the order you see in 4K Movies. The app processes the collection once even if you select both libraries. Use **Shared only** in the skip list to find collections that also appear in libraries you left unchecked.
+
+![My Collections with library choices and release-date sorting controls](docs/screenshots/my-collections.jpg)
+
+## Maintain existing collections
+
+**My Collections** shows artwork saved in Silo. Open a collection to edit its details. The current poster stays in place unless you choose a replacement. **Undo last edit** can restore recent metadata or artwork changes when available.
+
+Use **Collection health** to find missing artwork and check linked manual collections for missing titles. To request those titles, enable Silo Requests and configure fulfillment in Silo. If your collection key lacks permission, set `SILO_REQUEST_API_KEY` to a profile-bound key with the `requests` scope. You can have the app add requested titles to manual collections when they reach a selected library.
+
+## Bulk queue
+
+Select franchises in **Discover** or queue edits from the collection editor. Open **Bulk queue**, choose Movies or TV, then use **Prepare selected** and **Preview changes**. Review the ready entries before applying them. The server saves franchise drafts so you can resume on another device. The separate custom collection queue stays in the browser where you created it.
+
+![Bulk queue with library selection and preparation status for each franchise](docs/screenshots/bulk-queue.jpg)
 
 ## License
 
 The app is released under the [MIT License](LICENSE). Poster artwork and provider metadata are subject to the respective providers’ terms.
-
-Uses [Silo](https://github.com/Silo-Server/silo-server), [TMDb](https://www.themoviedb.org/), [TheTVDB official lists](https://thetvdb.com/lists), and [ThePosterDB](https://theposterdb.com/).

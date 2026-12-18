@@ -1,3 +1,4 @@
+import './ui.js';
 const libraries = document.querySelector('#libraries');
 const search = document.querySelector('#search');
 const publish = document.querySelector('#publish');
@@ -121,7 +122,7 @@ function choosePoster(poster) {
   const image = document.querySelector('#custom-poster-image');
   if (poster) {
     posterUrl.value = '';
-    image.src = poster.image;
+    image.src = poster.thumbnail || poster.image;
     document.querySelector('#custom-poster-label').textContent = poster.title + ' · ' + poster.creator;
   } else image.removeAttribute('src');
   for (const button of posterResults.querySelectorAll('button')) {
@@ -151,7 +152,7 @@ async function listPosters(run) {
       button.setAttribute('aria-pressed', String(selectedPoster?.id === poster.id));
       button.onclick = () => choosePoster(poster);
       const image = document.createElement('img');
-      image.src = poster.image;
+      image.src = poster.thumbnail || poster.image;
       image.alt = '';
       image.loading = 'lazy';
       const creator = document.createElement('small');
@@ -504,7 +505,9 @@ publish.addEventListener('submit', async (event) => {
     const result = await createCollection(payload);
     if (editing) updateQueue((items) => items.filter((item) => item.id !== editing));
     clearEditor();
-    publishStatus.textContent = 'Created “' + result.title + '” with ' + result.added + ' titles. Open Collections in a selected Silo library to find it.';
+    publishStatus.textContent = document.body.hasAttribute('data-preview')
+      ? 'Created “' + result.title + '” in the local preview.'
+      : 'Created “' + result.title + '” with ' + result.added + ' titles. Open Collections in a selected Silo library to find it.';
   } catch (error) {
     publishStatus.textContent = error.message;
   } finally {

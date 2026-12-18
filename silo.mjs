@@ -70,6 +70,21 @@ export function previewKind(library) {
 export function selectedLibraryKind(library, libraryIds) {
   return libraryIds == null ? previewKind(library) : libraryIds.includes(library.id) ? libraryKind(library) : null;
 }
+export function collectionLibraryIds(collection) {
+  return collection.library_ids?.length ? collection.library_ids : [collection.library_id].filter(Boolean);
+}
+export function updateSortExclusions(current = [], { excludedIds, addIds, removeIds }) {
+  const valid = ids => Array.isArray(ids) && ids.every(id => typeof id === 'string' && id.trim());
+  if (valid(excludedIds) && addIds === undefined && removeIds === undefined) return [...new Set(excludedIds)];
+  if (excludedIds !== undefined || !valid(addIds) || !valid(removeIds)) {
+    throw new AppError(400, 'Choose valid collection IDs.');
+  }
+  const removed = new Set(removeIds);
+  if (addIds.some(id => removed.has(id))) {
+    throw new AppError(400, 'A collection cannot be added and removed together.');
+  }
+  return [...new Set([...current.filter(id => !removed.has(id)), ...addIds])];
+}
 
 const sortConfig = (sort) => sort === 'title' ? { field: 'title', order: 'asc' } : sort === 'source' ? {} : undefined;
 
@@ -153,8 +168,8 @@ export function siloClient(base, token, { requestKey, requestProfileId } = {}) {
   }
   const mediaRequestStatus = (id) => call('/requests/' + encodeURIComponent(id), { mediaRequest: true });
   let libraryCache;
-  function libraries() {
-    if (libraryCache?.expires > Date.now()) return libraryCache.pending;
+  function libraries({ refresh = false } = {}) {
+    if (!refresh && libraryCache?.expires > Date.now()) return libraryCache.pending;
     const pending = call('/libraries').then(({ items }) => items.filter((library) => library.enabled));
     libraryCache = { pending, expires: Date.now() + 30_000 };
     pending.catch(() => { if (libraryCache?.pending === pending) libraryCache = null; });
@@ -205,16 +220,52 @@ export function siloClient(base, token, { requestKey, requestProfileId } = {}) {
   };
 
   const collectionsPath = '/admin/collections';
-  const collections = async () => (await call(collectionsPath)).items;
+  // Only serve poster locations returned by Silo. Never accept a URL from a browser
+  // or make a separate collection request for each card in a grid.
+  const posterUrls = new Map();
+  function rememberPoster(collection) {
+    const id = String(collection.id);
+    if (collection.poster_url) posterUrls.set(id, collection.poster_url);
+    else posterUrls.delete(id);
+  }
+  const collections = async () => {
+    const { items } = await call(collectionsPath);
+    posterUrls.clear();
+    items.forEach(rememberPoster);
+    return items;
+  };
   const collectionPath = (id) => `${collectionsPath}/${encodeURIComponent(id)}`;
-  const getCollection = (id) => call(collectionPath(id), { withTag: true });
-  async function sortCollectionMediaByReleaseDate(excludedIds = []) {
+  const getCollection = async (id) => {
+    const result = await call(collectionPath(id), { withTag: true });
+    rememberPoster(result.value);
+    return result;
+  };
+  const collectionPoster = async (id) => {
+    const url = posterUrls.get(id);
+    if (!url) throw new AppError(404, 'No poster available.');
+    return readArtwork(url);
+  };
+  async function sortCollectionMediaByReleaseDate({ libraryIds, enabledLibraryIds, excludedIds = [] } = {}) {
+    if (!Array.isArray(libraryIds) || !libraryIds.length || libraryIds.some(id => typeof id !== 'string' || !id.trim())) {
+      throw new AppError(400, 'Select one or more Silo libraries.');
+    }
+    const selected = new Set(libraryIds);
+    const available = await libraries({ refresh: true });
+    const eligible = new Set(available.filter(lib => selectedLibraryKind(lib, enabledLibraryIds)).map(lib => lib.id));
+    if (libraryIds.some(id => !eligible.has(id))) {
+      throw new AppError(400, 'A selected library is unavailable. Check library visibility in Settings and try again.');
+    }
+    const inScope = collection => collectionLibraryIds(collection).some(id => selected.has(id));
     const excluded = new Set(excludedIds);
+    const seen = new Set();
     const sort = { field: 'release_date', order: 'asc' };
     const isSorted = (collection) => collection.sort_config?.field === sort.field &&
       collection.sort_config?.order === sort.order;
     const report = { changed: 0, unchanged: 0, excluded: 0, failed: [] };
     for (const collection of await collections()) {
+      // Silo stores one order per collection, even across multiple libraries.
+      if (!inScope(collection) || seen.has(collection.id)) continue;
+      seen.add(collection.id);
       if (excluded.has(collection.id)) {
         report.excluded++;
         continue;
@@ -225,6 +276,7 @@ export function siloClient(base, token, { requestKey, requestProfileId } = {}) {
       }
       try {
         const { value, etag } = await getCollection(collection.id);
+        if (!inScope(value)) throw new AppError(409, 'This collection is no longer in the selected libraries.');
         if (isSorted(value)) {
           report.unchanged++;
           continue;
@@ -306,14 +358,18 @@ export function siloClient(base, token, { requestKey, requestProfileId } = {}) {
     return form;
   }
 
-  async function snapshotArtwork(value) {
-    if (!value) return null;
+  async function readArtwork(value) {
     const url = new URL(value, root);
     const image = url.origin === root.origin
       ? await bytes(await request(url, { headers: { Authorization: `Bearer ${token}` } }, 'Silo artwork'))
       : await downloadPublicArtwork(url.href);
-    imageType(image);
-    return image.toString('base64');
+    const [mime] = imageType(image);
+    return { image, mime };
+  }
+
+  async function snapshotArtwork(value) {
+    if (!value) return null;
+    return (await readArtwork(value)).image.toString('base64');
   }
   async function restoreCollection(id, snapshot, expected, onPatched) {
     const { etag } = await getCollection(id);
@@ -339,7 +395,7 @@ export function siloClient(base, token, { requestKey, requestProfileId } = {}) {
     let position = 0;
     if (members.length) {
       if (current.value.collection_type !== 'manual') throw new AppError(422, 'Only manual Silo collections accept individual titles.');
-      const allowed = current.value.library_ids?.length ? current.value.library_ids : [current.value.library_id];
+      const allowed = collectionLibraryIds(current.value);
       if (members.some((item) => !item.previewLibraryIds.some((library) => allowed.includes(library)))) {
         throw new AppError(422, 'Only titles from this collection’s libraries can be added.');
       }
@@ -391,7 +447,7 @@ export function siloClient(base, token, { requestKey, requestProfileId } = {}) {
     const existing = await collections();
     const resumable = existing.find((item) => item.slug === slug && normalize(item.title) === normalize(title));
     if (!resumable && existing.some((item) => normalize(item.title) === normalize(title) &&
-      (item.library_ids?.length ? item.library_ids : [item.library_id]).some((id) => libraryIds.includes(id)))) {
+      collectionLibraryIds(item).some((id) => libraryIds.includes(id)))) {
       throw new AppError(409, 'A collection with this name already exists in a selected library. Choose a different title.');
     }
     return resumable;
@@ -451,6 +507,6 @@ export function siloClient(base, token, { requestKey, requestProfileId } = {}) {
       active.delete(slug);
     }
   }
-  return { libraries, catalog, publish, planImport, collections, getCollection, collectionMemberIds, appendAvailable,
+  return { libraries, catalog, publish, planImport, collections, getCollection, collectionPoster, collectionMemberIds, appendAvailable,
     updateCollection, restoreCollection, sortCollections, sortCollectionMediaByReleaseDate, requestMissingMedia, mediaRequestStatus };
 }

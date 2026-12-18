@@ -4,22 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Custom Collection · Silo Franchises</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/custom.js"></script>
 </head>
 <body>
-  <header class="top">
-    <a href="/movies" class="brand"><span aria-hidden="true">S</span> Silo Franchises</a>
-    <nav aria-label="Franchise pages">
-      <a href="/movies">Movies</a><a href="/tv">TV</a>
-      <a href="/custom" aria-current="page">Custom collection</a>
-      <a href="/bulk/movies">Bulk queue</a><a href="/settings">Settings</a>
-    </nav>
-  </header>
+  <header class="top"></header>
   <main class="workspace custom-workspace">
-    <h1>Custom collection</h1>
+    <div class="page-head">
+      <h1>Custom collection</h1>
+      <a class="button" href="/movies" data-icon="back">Browse</a>
+    </div>
     <section class="panel custom-panel" aria-labelledby="titles-heading">
-      <h2 id="titles-heading">Find titles</h2>
+      <h2 id="titles-heading" data-icon="search">Find titles</h2>
       <details class="custom-artwork">
         <summary>Search MDBList</summary>
         <form id="mdblist-search" class="search">
@@ -41,9 +39,9 @@
       <div id="results" class="custom-results"></div>
     </section>
     <section class="panel custom-panel" aria-labelledby="details-title">
-      <h2 id="details-title">Collection details</h2>
+      <h2 id="details-title" data-icon="edit">Collection details</h2>
       <form id="publish">
-        <label class="field">Name<input name="title" required maxlength="150"></label>
+        <label class="field">Name<input name="title" placeholder="Collection name" required maxlength="150"></label>
         <label class="field">Description (optional)<textarea name="description" rows="3" maxlength="8000"></textarea></label>
         <h3 id="selection-title">Selected titles</h3>
         <ol id="selected"></ol>

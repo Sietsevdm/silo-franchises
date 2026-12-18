@@ -12,6 +12,7 @@ const tvdb = 'https://thetvdb.com';
 const tmdb = 'https://api.themoviedb.org/3';
 const tmdbArtwork = (path) => typeof path === 'string' && /^\/[a-zA-Z0-9_-]+\.(?:jpg|png|webp)$/i.test(path)
   ? 'https://image.tmdb.org/t/p/w1280' + path : '';
+const tmdbPoster = (path) => tmdbArtwork(path).replace('/w1280/', '/w342/') || undefined;
 const ttl = 6 * 60 * 60 * 1000;
 const maxBytes = 15 * 1024 * 1024;
 
@@ -62,6 +63,17 @@ const excludedTitleScripts = [
 ];
 const excludedTitleCharacters = new RegExp(`[${excludedTitleScripts.map((script) => `\\p{Script=${script}}`).join('')}]`, 'u');
 export const allowedFranchiseTitle = (title) => !excludedTitleCharacters.test(title);
+
+function movieTitles(entries) {
+  const titles = {};
+  for (const entry of entries ?? []) {
+    const lang = entry.iso_639_1;
+    const title = (entry.data?.title || entry.data?.name)?.trim();
+    if (!['en', 'nl'].includes(lang) || !title || !allowedFranchiseTitle(title)) continue;
+    if (!titles[lang] || (lang === 'en' && entry.iso_3166_1 === 'US') || (lang === 'nl' && entry.iso_3166_1 === 'NL')) titles[lang] = title;
+  }
+  return titles;
+}
 
 function decode(value) {
   const named = { amp: '&', apos: "'", quot: '"', lt: '<', gt: '>', nbsp: ' ', rsquo: '’', ndash: '–' };
@@ -170,8 +182,9 @@ export function providers(token) {
         const buffer = await bytes(await request(`https://files.tmdb.org/p/exports/collection_ids_${month}_${dateOfMonth}_${year}.json.gz`, {}, 'TMDb collection index'));
         const raw = buffer[0] === 31 && buffer[1] === 139 ? gunzipSync(buffer, { maxOutputLength: maxBytes }) : buffer;
         return raw.toString('utf8').trim().split('\n').map((line) => {
-          const { id, name } = JSON.parse(line);
-          return { id: String(id), title: name, provider: 'tmdb', url: `https://www.themoviedb.org/collection/${id}` };
+          const { id, name, poster_path } = JSON.parse(line);
+          return { id: String(id), title: name, provider: 'tmdb', url: `https://www.themoviedb.org/collection/${id}`,
+            thumbnail: tmdbPoster(poster_path) };
         });
       } catch (error) {
         if (![403, 404].includes(error.status)) throw error;
@@ -179,16 +192,23 @@ export function providers(token) {
       }
     }
   });
-  const movieTitles = cached(async (id) => {
-    const result = await tmdbJson(`/collection/${id}/translations`);
-    const titles = {};
-    for (const entry of result.translations ?? []) {
-      const lang = entry.iso_639_1;
-      const title = (entry.data?.title || entry.data?.name)?.trim();
-      if (!['en', 'nl'].includes(lang) || !title || !allowedFranchiseTitle(title)) continue;
-      if (!titles[lang] || (lang === 'en' && entry.iso_3166_1 === 'US') || (lang === 'nl' && entry.iso_3166_1 === 'NL')) titles[lang] = title;
-    }
-    return titles;
+  // Reuse the localized browse request when the editor opens a collection.
+  const movieCollection = cached(async (id) => {
+    const item = await tmdbJson(`/collection/${id}?language=en-US&append_to_response=translations`);
+    const url = `https://www.themoviedb.org/collection/${id}`;
+    const members = item.parts.map((part) => ({ type: 'movie', title: part.title, tmdb: String(part.id), year: part.release_date?.slice(0, 4) }));
+    const detail = { provider: 'tmdb', id, title: item.name, url, members, metadata: {
+      title: item.name, description: item.overview ?? '', backdrop: tmdbArtwork(item.backdrop_path), url, kind: 'collection',
+    } };
+    const years = [...new Set(members.map(({ year }) => year).filter((year) => /^\d{4}$/.test(year)))].sort();
+    const translations = item.translations?.translations;
+    return { detail, titles: translations && movieTitles(translations), thumbnail: tmdbPoster(item.poster_path),
+      years: years.length > 1 ? years[0] + '–' + years.at(-1) : years[0] };
+  });
+  const movieListing = cached(async (id) => {
+    const { detail, titles, thumbnail, years } = await movieCollection(id);
+    return { titles: titles ?? movieTitles((await tmdbJson(`/collection/${id}/translations`)).translations),
+      thumbnail, years, count: detail.members.length };
   });
 
   let galleryQueue = Promise.resolve();
@@ -243,14 +263,7 @@ export function providers(token) {
   });
   const details = cached(async (key) => {
     const [provider, id, kind] = key.split(':');
-    if (provider === 'tmdb') {
-      const item = await tmdbJson(`/collection/${id}?language=en-US`);
-      const url = `https://www.themoviedb.org/collection/${id}`;
-      return { provider, id, title: item.name, url, metadata: {
-        title: item.name, description: item.overview ?? '', backdrop: tmdbArtwork(item.backdrop_path), url, kind: 'collection',
-      },
-        members: item.parts.map((part) => ({ type: 'movie', title: part.title, tmdb: String(part.id), year: part.release_date?.slice(0, 4) })) };
-    }
+    if (provider === 'tmdb') return (await movieCollection(id)).detail;
     const list = await tvList(id);
     const items = list.items.filter((item) => item.type === kind);
     if (!items.length) throw new AppError(404, 'This list has no titles of the selected media type.');
@@ -336,5 +349,5 @@ export function providers(token) {
     if (seen?.creator === creator) return seen;
     return (await posterIndex(creator)).find((poster) => poster.id === id);
   };
-  return { tvIndex, tvList, movieIndex, movieTitles, posterIndex, galleryPage, details, metadata, posterById, backdrops };
+  return { tvIndex, tvList, movieIndex, movieListing, posterIndex, galleryPage, details, metadata, posterById, backdrops };
 }

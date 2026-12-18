@@ -4,83 +4,150 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Silo Franchises</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="top">
-    <a href="/movies" class="brand"><span aria-hidden="true">S</span> Silo Franchises</a>
-    <nav aria-label="Franchise pages">
-      <a href="/movies" id="movies-page">Movies</a><a href="/tv" id="tv-page">TV</a>
-      <a href="/custom">Custom collection</a>
-      <a href="/bulk/movies" id="bulk-page">Bulk queue <span id="nav-queue-count" hidden></span></a>
-      <a href="/settings" id="settings-page">Settings</a>
-    </nav>
-  </header>
+  <header class="top"></header>
   <main>
     <div class="workspace">
-      <section id="browse-panel" class="panel browse" aria-labelledby="page-title">
-        <h1 id="page-title">Movie Franchises</h1>
-        <div class="tabs" aria-label="Collection source">
-          <button type="button" data-provider="tmdb" aria-pressed="true">TMDb</button>
-          <button type="button" data-provider="tvdb" aria-pressed="false">TheTVDB lists</button>
-          <button type="button" data-provider="silo" aria-pressed="false">In Silo</button>
+      <section id="browse-panel" class="panel browse" aria-labelledby="page-title" hidden>
+        <div class="page-head">
+          <div class="heading"><h1 id="page-title">Movie franchises</h1><span class="result-count" id="result-count" hidden></span></div>
+          <a class="button accent" href="/custom" id="new-collection" title="Custom collection" data-icon="plus">Custom collection</a>
         </div>
-        <form id="franchise-form" class="search"><input id="franchise-query" type="search" aria-label="Search franchises" placeholder="Search franchises"><button>Search</button></form>
-        <div class="line browse-filters"><label>Sort by <select id="franchise-sort">
-          <option value="default">Source order</option>
-          <option value="title-asc">Title A–Z</option>
-          <option value="title-desc">Title Z–A</option>
-          <option value="popular" id="sort-popular" hidden>Most starred</option>
-        </select></label>
-        <label id="title-language-field">Title language <select id="title-language">
-          <option value="en-nl">English &amp; Dutch</option>
-          <option value="en">English</option>
-          <option value="nl">Dutch</option>
-          <option value="original">Original titles</option>
-        </select></label></div>
+        <div class="toolbar">
+          <div class="tabs browse-tabs" role="tablist" aria-label="Browse franchises">
+            <button type="button" id="discover-tab" role="tab" aria-selected="true" aria-controls="franchises" data-icon="discover">Discover</button>
+            <button type="button" id="collections-tab" role="tab" aria-selected="false" aria-controls="franchises" data-icon="library" tabindex="-1">My Collections</button>
+          </div>
+          <form id="franchise-form" role="search">
+            <div id="discovery-source">
+              <label id="movie-source" title="Discovery source">
+                <select id="franchise-provider" aria-label="Discovery source">
+                  <option value="tmdb">TMDb</option>
+                  <option value="tvdb">TheTVDB</option>
+                </select>
+                <span data-icon="down"></span>
+              </label>
+              <span id="tv-source" hidden>TheTVDB</span>
+            </div>
+            <label class="query-field" data-icon="search">
+              <input id="franchise-query" type="search" maxlength="150" aria-label="Search franchises" placeholder="Search franchises…" autocomplete="off">
+              <kbd aria-hidden="true">/</kbd>
+            </label>
+          </form>
+          <details class="dropdown" id="filters">
+            <summary data-icon="filters" aria-label="Filters"><span>Filters</span><i hidden></i></summary>
+            <div class="menu filter-menu">
+              <label id="title-language-field" class="field">Title language
+                <select id="title-language">
+                  <option value="en-nl">English &amp; Dutch</option>
+                  <option value="en">English</option>
+                  <option value="nl">Dutch</option>
+                  <option value="original">Original titles</option>
+                </select>
+              </label>
+              <label id="show-existing-field" class="check-line"><input id="show-existing" type="checkbox"> Show collections already in Silo</label>
+              <label id="missing-art-field" class="check-line" hidden><input id="missing-art" type="checkbox"> Missing artwork only</label>
+              <button type="button" id="reset-filters">Reset filters</button>
+            </div>
+          </details>
+          <label class="sort-control" data-icon="sort" title="Change the order on this page only">
+            <select id="franchise-sort" aria-label="Sort this view">
+              <option value="default">Source order</option>
+              <option value="title-asc">Title A–Z</option>
+              <option value="title-desc">Title Z–A</option>
+              <option value="popular" id="sort-popular" hidden>Most starred</option>
+            </select>
+            <span data-icon="down"></span>
+          </label>
+          <div class="tabs view-switch" role="group" aria-label="View">
+            <button type="button" data-view="grid" data-icon="grid" aria-pressed="true" aria-label="Grid view" title="Grid view"></button>
+            <button type="button" data-view="list" data-icon="list" aria-pressed="false" aria-label="List view" title="List view"></button>
+          </div>
+        </div>
         <p id="franchise-status" role="status"></p>
-        <div class="line select-bar"><label><input id="select-visible" type="checkbox"> Select visible</label><span id="selection-count">0 selected</span></div>
+        <button id="discover-search" type="button" data-icon="discover" hidden>Search in Discover</button>
+        <div id="selection-bar" class="line select-bar" hidden>
+          <label><input id="select-visible" type="checkbox"> Select visible</label>
+          <span id="selection-count">0 selected</span>
+          <a href="/bulk/movies" id="review-queue" class="button" data-icon="queue">Review queue</a>
+        </div>
         <p id="queue-nav-status" role="status"></p>
-        <label id="hide-existing-field" class="check-line"><input id="hide-existing" type="checkbox"> Hide collections already in Silo</label>
         <details id="hidden-franchises" hidden>
           <summary id="hidden-summary">Hidden franchises</summary>
           <div id="hidden-rows"></div>
         </details>
         <p id="hidden-status" role="status"></p>
-        <details id="silo-order" hidden>
-          <summary>Collection order</summary>
-          <label class="field">Silo library<select id="order-library"></select></label>
-          <button id="sort-collections" type="button">Sort collections A–Z in Silo</button>
-          <p class="field-note">Sorts collections within each group in the chosen library.</p>
-          <p id="order-status" role="status"></p>
-          <details id="collection-sort-exclusions">
-            <summary>Exclude collections from release-date sorting</summary>
-            <fieldset id="collection-sort-exclusion-list" hidden>
-              <legend>Collections to skip</legend>
-            </fieldset>
-            <button id="save-collection-sort-exclusions" type="button" disabled>Save exclusions</button>
-            <p id="collection-sort-exclusion-status" role="status"></p>
-          </details>
-          <button id="sort-collection-media" type="button">Sort movies and shows inside collections by release date</button>
-          <p class="field-note">Sets oldest first in every Silo server collection outside your saved exclusions.</p>
-          <p id="media-order-status" role="status"></p>
-        </details>
-        <details id="collection-health" hidden>
-          <summary>Collection health</summary>
-          <label class="check-line"><input id="health-artwork" type="checkbox"> Missing artwork only</label>
-          <p id="health-summary" role="status"></p>
-          <div id="health-rows"></div>
-        </details>
-        <div id="franchises" class="franchises"></div>
+        <section id="collection-tools" aria-label="Manage collections in Silo" hidden>
+          <button type="button" class="tool-toggle" id="alphabetical-tool" aria-controls="silo-order" aria-expanded="false" data-icon="alphabetical">
+              <span>Sort collections A–Z<small id="order-scope">Choose libraries</small></span><span data-icon="down"></span>
+          </button>
+          <section class="tool-panel" id="silo-order" aria-labelledby="alphabetical-tool" hidden>
+              <p>Sort collection cards A–Z within each group in Silo. Titles inside each collection keep their current order.</p>
+              <div class="order-controls" id="order-actions" hidden>
+                <fieldset id="order-libraries" class="sort-libraries" aria-label="Libraries to sort"></fieldset>
+                <button id="toggle-order-libraries" class="toggle-libraries" type="button" aria-controls="order-libraries">Select all</button>
+                <button id="sort-collections" type="button" class="accent" disabled>Apply A–Z</button>
+            </div>
+              <p id="order-status" role="status">Loading libraries…</p>
+              <ul id="order-results" aria-label="Results by library" aria-live="polite"></ul>
+          </section>
+          <button type="button" class="tool-toggle" id="release-tool" aria-controls="release-order" aria-expanded="false" data-icon="calendar">
+              <span>Sort titles by release date<small id="release-summary">Choose libraries · Oldest first</small></span><span data-icon="down"></span>
+          </button>
+          <section class="tool-panel" id="release-order" aria-labelledby="release-tool" hidden>
+              <div class="release-heading">
+                <p>Put the oldest movies and shows first inside each collection in the libraries you choose.</p>
+                <button id="toggle-release-libraries" type="button" class="toggle-libraries" aria-controls="release-libraries" hidden>Select all</button>
+              </div>
+              <fieldset id="release-libraries" class="sort-libraries" aria-label="Libraries for release-date sorting" disabled hidden></fieldset>
+            <div class="order-controls">
+              <div>
+                <p id="release-scope" role="status"></p>
+                  <p id="release-shared" hidden></p>
+              </div>
+              <button id="collection-sort-exclusions" type="button" aria-controls="exclusion-editor" aria-expanded="false" disabled>Choose collections to skip</button>
+              <button id="sort-collection-media" type="button" class="accent" disabled>Apply oldest first</button>
+            </div>
+            <div id="exclusion-editor" hidden>
+              <div class="exclusion-heading">
+                <h3>Collections to skip</h3>
+                  <label class="check-line" id="shared-filter" hidden><input id="only-shared" type="checkbox"> Shared only</label>
+                <label class="check-line"><input id="only-excluded" type="checkbox"> Show checked only</label>
+                <label class="query-field" data-icon="search"><input id="exclusion-query" type="search" aria-label="Search collections to skip" placeholder="Search collections…" autocomplete="off"></label>
+              </div>
+              <fieldset id="collection-sort-exclusion-list" aria-label="Collections to skip"></fieldset>
+              <p id="exclusion-empty" hidden>No matching collections.</p>
+              <div class="line exclusion-actions">
+                  <button id="save-collection-sort-exclusions" type="button" disabled>Save selection</button>
+                <button id="cancel-exclusions" type="button">Cancel</button>
+                <p id="collection-sort-exclusion-status" role="status"></p>
+              </div>
+            </div>
+            <p id="media-order-status" role="status"></p>
+          </section>
+          <button type="button" class="tool-toggle" id="health-tool" aria-controls="collection-health" aria-expanded="false" data-icon="health">
+            <span>Collection health<small>Artwork and missing titles</small></span><span data-icon="down"></span>
+          </button>
+          <section class="tool-panel" id="collection-health" aria-labelledby="health-tool" hidden>
+            <label class="check-line"><input id="health-artwork" type="checkbox"> Missing artwork only</label>
+            <p id="health-summary" role="status"></p>
+            <div id="health-rows"></div>
+          </section>
+        </section>
+        <div id="franchises" class="franchises" role="tabpanel" aria-labelledby="discover-tab"></div>
         <nav id="franchise-pages" class="line pagination" aria-label="Franchise result pages"></nav>
       </section>
       <section id="settings-panel" class="panel settings" aria-labelledby="settings-title" hidden>
         <h1 id="settings-title">Settings</h1>
         <form id="settings-form">
           <p>Choose which libraries appear in the editor, bulk preparation, and collection order controls.</p>
-          <fieldset><legend>Movie libraries</legend><div id="settings-movies"></div></fieldset>
-          <fieldset><legend>TV libraries</legend><div id="settings-tv"></div></fieldset>
+          <div class="library-groups"><fieldset><legend data-icon="movies">Movie libraries</legend><div id="settings-movies"></div></fieldset>
+          <fieldset><legend data-icon="tv">TV libraries</legend><div id="settings-tv"></div></fieldset></div>
           <button class="accent" id="save-settings" type="submit" disabled>Save libraries</button>
           <p id="settings-status" role="status"></p>
         </form>
@@ -106,105 +173,127 @@
           <h2>Bulk history</h2><div id="bulk-history"></div>
         </details>
       </section>
-      <section id="work-panel" class="panel work" aria-labelledby="selection-title" hidden>
-        <button id="close-editor" type="button" hidden>Close editor</button>
-        <div class="collection-hero">
-          <img id="tmdb-backdrop" alt="" hidden>
-          <h2 id="selection-title">Your collection</h2>
+      <dialog id="editor" aria-labelledby="selection-title">
+        <div class="dialog-header">
+          <strong id="editor-title">Collection editor</strong>
+          <nav class="editor-jumps" aria-label="Editor sections">
+            <button type="button" data-jump="work-panel">Details</button>
+            <button type="button" data-jump="membership">Matches</button>
+            <button type="button" data-jump="artwork-panel">Artwork</button>
+          </nav>
+          <button type="button" class="icon-button" id="close-editor" data-icon="close" aria-label="Close editor" title="Close editor (Esc)" autofocus></button>
         </div>
-        <p id="selection-empty">Choose a franchise to edit its details, match library titles, and select artwork.</p>
-        <div id="selection" hidden>
-          <div class="line"><p id="detail-status" role="status"></p><a id="source-link" target="_blank" rel="noopener">View source</a></div>
-          <section class="editor-section" aria-labelledby="details-title">
-          <h3 id="details-title">Collection details</h3>
-          <label class="field">Collection name<input id="collection-title" maxlength="150"></label>
-          <label id="description-field" class="field" hidden>Description<textarea id="description" rows="5" maxlength="8000"></textarea></label>
-          <div class="metadata">
-            <p id="metadata-status" role="status"></p>
-            <a id="metadata-source" target="_blank" rel="noopener" hidden></a>
-            <label id="backdrop-field" hidden><input id="include-backdrop" type="checkbox" checked> Add TMDb backdrop to Silo</label>
-            <div id="tv-backdrop-tools" hidden>
-              <label class="field">Backdrop URL <input id="tv-backdrop-url" type="url" maxlength="2048" placeholder="https://…"></label>
-              <p class="field-note">Optional. Use a direct link to a public HTTPS image.</p>
+        <div class="editor-body">
+          <section id="work-panel" class="panel work" aria-labelledby="selection-title" hidden>
+            <div class="collection-hero">
+              <img id="tmdb-backdrop" alt="" hidden>
+              <h2 id="selection-title">Your collection</h2>
             </div>
-            <div id="movie-backdrop-tools" hidden>
-              <button type="button" id="load-backdrops">Browse movie backdrops</button>
-              <p id="backdrop-status" role="status"></p>
-              <div id="backdrop-options" class="backdrop-options"></div>
-              <button type="button" id="more-backdrops" hidden>Show more backdrops</button>
+            <div id="selection">
+              <div class="line"><p id="detail-status" role="status"></p><a id="source-link" target="_blank" rel="noopener">View source</a></div>
+              <section class="editor-section" aria-labelledby="details-title">
+                <h3 id="details-title">Collection details</h3>
+                <label class="field">Collection name<input id="collection-title" maxlength="150"></label>
+                <label id="description-field" class="field" hidden>Description<textarea id="description" rows="5" maxlength="8000"></textarea></label>
+                <div class="metadata">
+                  <p id="metadata-status" role="status"></p>
+                  <a id="metadata-source" target="_blank" rel="noopener" hidden></a>
+                  <label id="backdrop-field" hidden><input id="include-backdrop" type="checkbox" checked> Add TMDb backdrop to Silo</label>
+                  <div id="tv-backdrop-tools" hidden>
+                    <label class="field">Backdrop URL <input id="tv-backdrop-url" type="url" maxlength="2048" placeholder="https://…"></label>
+                    <p class="field-note">Optional. Use a direct link to a public HTTPS image.</p>
+                  </div>
+                  <div id="movie-backdrop-tools" hidden>
+                    <button type="button" id="load-backdrops">Browse movie backdrops</button>
+                    <p id="backdrop-status" role="status"></p>
+                    <div id="backdrop-options" class="backdrop-options"></div>
+                    <button type="button" id="more-backdrops" hidden>Show more backdrops</button>
+                  </div>
+                </div>
+              </section>
+              <section id="membership" class="editor-section" aria-labelledby="membership-title">
+                <h3 id="membership-title">Library matches</h3>
+                <fieldset><legend>Silo libraries</legend><div id="libraries"></div><p id="library-status" role="status"></p></fieldset>
+                <details class="preset-tools"><summary>Library presets</summary><div class="line">
+                  <label>Library preset <select id="library-preset"></select></label>
+                  <label>Preset name <input id="preset-name" maxlength="50"></label>
+                  <button id="save-preset" type="button">Save preset</button>
+                  <button id="delete-preset" type="button">Remove preset</button>
+                </div><p id="preset-status" role="status"></p></details>
+                <button id="preview" type="button">Preview library matches</button>
+                <p id="match-status" role="status"></p>
+                <p id="library-eligibility" role="status"></p>
+                <div id="matches" class="matches"></div>
+                <details id="missing-report" hidden><summary id="missing-summary">Missing titles</summary><ul id="missing-titles"></ul></details>
+                <div id="manual-match" hidden>
+                  <form id="match-search" class="line">
+                    <label>Search Silo for <input id="match-query" maxlength="150" required></label>
+                    <button type="submit">Search selected libraries</button>
+                    <button id="cancel-match" type="button">Cancel</button>
+                  </form>
+                  <p id="manual-status" role="status"></p><div id="match-candidates"></div>
+                </div>
+                <details id="automation-options"><summary>Sync and media requests</summary>
+                <label id="sync-field" hidden><input id="sync-tmdb" type="checkbox"> Keep collection synced with TMDb</label>
+                <p id="sync-note" class="field-note" hidden>Silo follows the full TMDb collection and syncs daily. Individual title selection applies to manual collections.</p>
+                <div id="request-missing-field" hidden>
+                  <label class="check-line"><input id="request-missing" type="checkbox"> Request missing titles after creating this collection</label>
+                  <label id="auto-add-field" class="check-line" hidden><input id="auto-add-requested" type="checkbox"> Add requested titles automatically when they reach a collection library</label>
+                  <p class="field-note">Uses Silo Requests and its approval settings.</p>
+                </div>
+                </details>
+              </section>
             </div>
-          </div>
           </section>
-          <section id="membership" class="editor-section" aria-labelledby="membership-title">
-            <h3 id="membership-title">Library matches</h3>
-            <fieldset><legend>Silo libraries</legend><div id="libraries"></div><p id="library-status" role="status"></p></fieldset>
-            <details class="preset-tools"><summary>Library presets</summary><div class="line">
-              <label>Library preset <select id="library-preset"></select></label>
-              <label>Preset name <input id="preset-name" maxlength="50"></label>
-              <button id="save-preset" type="button">Save preset</button>
-              <button id="delete-preset" type="button">Remove preset</button>
-            </div><p id="preset-status" role="status"></p></details>
-            <button id="preview" type="button">Preview library matches</button>
-            <p id="match-status" role="status"></p>
-            <p id="library-eligibility" role="status"></p>
-            <div id="matches" class="matches"></div>
-            <details id="missing-report" hidden><summary id="missing-summary">Missing titles</summary><ul id="missing-titles"></ul></details>
-            <div id="manual-match" hidden>
-              <form id="match-search" class="line">
-                <label>Search Silo for <input id="match-query" maxlength="150" required></label>
-                <button type="submit">Search selected libraries</button>
-                <button id="cancel-match" type="button">Cancel</button>
+          <aside id="artwork-panel" class="panel artwork" aria-labelledby="poster-title" hidden>
+            <h2 id="poster-title" data-icon="artwork">Poster artwork</h2>
+            <div class="poster-preview">
+              <div id="chosen-poster"></div>
+              <div>
+                <p id="poster-label">No poster selected</p>
+                <p id="poster-guidance" hidden>Discover artwork is a preview. Choose a poster below or enter an image URL.</p>
+                <button id="reset-poster" type="button" hidden>Keep original poster</button>
+              </div>
+            </div>
+            <div id="poster-tools">
+              <label class="field">Poster source<select id="poster-source">
+                <option value="all" selected>All creators</option>
+                <option value="RedHeadJedi">RedHeadJedi</option>
+                <option value="ishalioh">ishalioh</option>
+                <option value="ashlyfxxk">ashlyfxxk</option>
+                <option value="XDM">XDM</option>
+                <option value="mikenobbs">mikenobbs</option>
+                <option value="DarkMatte">DarkMatte</option>
+                <option value="DIIIVOY">DIIIVOY</option>
+                <option value="cmanuelg1989">cmanuelg1989</option>
+                <option value="KyleKahotek">KyleKahotek</option>
+                <option value="j.zapattack">j.zapattack</option>
+                <option value="Lafferlaffer">Lafferlaffer</option>
+              </select></label>
+              <form id="poster-form" class="search"><input id="poster-query" type="search" aria-label="Search posters" placeholder="Search collection posters"><button>Search</button><button id="all-posters" type="button">Browse all</button></form>
+              <p id="poster-status" role="status"></p>
+              <div id="posters" class="posters"></div>
+              <button id="more-posters" type="button" hidden>Load more</button>
+              <section id="poster-comparison" hidden aria-labelledby="compare-title">
+                <h3 id="compare-title">Compare posters</h3>
+                <div id="compare-posters"></div>
+              </section>
+              <p id="compare-status" role="status"></p>
+              <form id="custom-poster-form" class="custom-poster">
+                <label class="field">Custom poster URL<input id="custom-poster-url" type="url" maxlength="2048" placeholder="https://…"></label>
+                <button id="custom-poster-preview" type="submit">Preview and use URL</button>
+                <p id="custom-poster-status" role="status"></p>
               </form>
-              <p id="manual-status" role="status"></p><div id="match-candidates"></div>
             </div>
-            <details id="automation-options"><summary>Sync and media requests</summary>
-            <label id="sync-field" hidden><input id="sync-tmdb" type="checkbox"> Keep collection synced with TMDb</label>
-            <p id="sync-note" class="field-note" hidden>Silo follows the full TMDb collection and syncs daily. Individual title selection applies to manual collections.</p>
-            <div id="request-missing-field" hidden>
-              <label class="check-line"><input id="request-missing" type="checkbox"> Request missing titles after creating this collection</label>
-              <label id="auto-add-field" class="check-line" hidden><input id="auto-add-requested" type="checkbox"> Add requested titles automatically when they reach a collection library</label>
-              <p class="field-note">Uses Silo Requests and its approval settings.</p>
-            </div>
-            </details>
-          </section>
-          <div class="publish"><div class="line"><button class="accent" id="publish" type="button" disabled>Add to Silo</button><button id="queue-current" type="button" disabled>Save to bulk queue</button><button id="undo-edit" type="button" hidden>Undo last edit</button></div><p id="publish-status" role="status"></p></div>
+            <a id="gallery-link" target="_blank" rel="noopener" hidden>Open gallery on ThePosterDB</a>
+          </aside>
         </div>
-      </section>
-      <aside id="artwork-panel" class="panel artwork" aria-labelledby="poster-title" hidden>
-        <h2 id="poster-title">Poster artwork</h2>
-        <div class="poster-preview"><div id="chosen-poster"></div><p id="poster-label">No poster selected</p></div>
-        <div id="poster-tools" hidden>
-          <label class="field">Poster source<select id="poster-source">
-            <option value="all" selected>All creators</option>
-            <option value="RedHeadJedi">RedHeadJedi</option>
-            <option value="ishalioh">ishalioh</option>
-            <option value="ashlyfxxk">ashlyfxxk</option>
-            <option value="XDM">XDM</option>
-            <option value="mikenobbs">mikenobbs</option>
-            <option value="DarkMatte">DarkMatte</option>
-            <option value="DIIIVOY">DIIIVOY</option>
-            <option value="cmanuelg1989">cmanuelg1989</option>
-            <option value="KyleKahotek">KyleKahotek</option>
-            <option value="j.zapattack">j.zapattack</option>
-            <option value="Lafferlaffer">Lafferlaffer</option>
-          </select></label>
-          <form id="poster-form" class="search"><input id="poster-query" type="search" aria-label="Search posters" placeholder="Search collection posters"><button>Search</button><button id="all-posters" type="button">Browse all</button></form>
-          <p id="poster-status" role="status"></p>
-          <div id="posters" class="posters"></div>
-          <button id="more-posters" type="button" hidden>Load more</button>
-          <section id="poster-comparison" hidden aria-labelledby="compare-title">
-            <h3 id="compare-title">Compare posters</h3>
-            <div id="compare-posters"></div>
-          </section>
-          <p id="compare-status" role="status"></p>
-          <form id="custom-poster-form" class="custom-poster">
-            <label class="field">Custom poster URL<input id="custom-poster-url" type="url" maxlength="2048" placeholder="https://…"></label>
-            <button id="custom-poster-preview" type="submit">Preview and use URL</button>
-            <p id="custom-poster-status" role="status"></p>
-          </form>
-        </div>
-        <a id="gallery-link" target="_blank" rel="noopener" hidden>Open gallery on ThePosterDB</a>
-      </aside>
+        <div class="publish"><div class="line"><button class="accent" id="publish" type="button" disabled>Add to Silo</button><button id="queue-current" type="button" disabled>Save to bulk queue</button><button id="undo-edit" type="button" hidden>Undo last edit</button></div><p id="publish-status" role="status"></p></div>
+      </dialog>
+      <dialog id="lightbox" aria-label="Poster preview">
+        <button type="button" class="icon-button" id="close-lightbox" data-icon="close" aria-label="Close poster" autofocus></button>
+        <img id="large-poster" alt="">
+      </dialog>
     </div>
   </main>
 </body>
