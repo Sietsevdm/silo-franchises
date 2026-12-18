@@ -27,7 +27,7 @@ You need a running Silo server and Docker.
 
 Compose binds to `127.0.0.1:8088` by default. An HTTPS reverse proxy on the `proxy` network can forward to `silo-franchises:8080`. Keep the `poster-index` volume when upgrading to retain artwork indexes, settings, saved exclusions, franchise drafts and edit history.
 
-![Settings with separate checkboxes for movie and TV libraries](docs/screenshots/settings.jpg)
+![Settings with separate checkboxes for movie and TV libraries](docs/screenshots/library-settings.jpg)
 
 ## Add a collection
 
@@ -38,7 +38,7 @@ Compose binds to `127.0.0.1:8088` by default. An HTTPS reverse proxy on the `pro
 
 **Discover artwork is a preview.** A title card appears when no cover is available. Compare English-language posters from [ThePosterDB](https://theposterdb.com/) or enter a public HTTPS image URL. You can also browse movie backdrops from TMDb.
 
-![Collection editor with details, library matches and poster choices](docs/screenshots/editor.jpg)
+![Collection editor with details, library matches and poster choices](docs/screenshots/collection-editor.jpg)
 
 For a hand-picked mix of movies and shows, open **Custom collection**. Select up to 200 titles from your libraries and optionally add a poster. Set `MDBLIST_API_KEY` to enable **Search MDBList** and match a public list to your libraries.
 
@@ -67,7 +67,7 @@ Use **Collection health** to find missing artwork and check linked manual collec
 
 Select franchises in **Discover** or queue edits from the collection editor. Open **Bulk queue**, choose Movies or TV, then use **Prepare selected** and **Preview changes**. Review the ready entries before applying them. The server saves franchise drafts so you can resume on another device. The separate custom collection queue stays in the browser where you created it.
 
-![Bulk queue with library selection and preparation status for each franchise](docs/screenshots/bulk-queue.jpg)
+![Bulk queue with library selection and preparation status for each franchise](docs/screenshots/bulk-preparation.jpg)
 
 ## License
 
