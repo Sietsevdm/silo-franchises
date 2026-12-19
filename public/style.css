@@ -386,9 +386,21 @@ details > summary { cursor: pointer; font-weight: 560; }
 [data-layout=list] :is(.select-card, .silo-badge, .card-actions) { position: static; opacity: 1; flex: none; }
 [data-layout=list] .card-actions { position: relative; top: auto; }
 [data-layout=list] .cover-fallback { font-size: 0; gap: 0; padding: 4px; }
-.pagination { margin-top: 40px; justify-content: center; gap: 6px; }
-.pagination button { min-width: 38px; min-height: 38px; padding: 6px 11px; }
-.pagination [aria-current=page] { opacity: 1; color: #251807; background: var(--accent); }
+#page-jump { margin-left: auto; }
+.page-picker { position: relative; display: flex; flex: none; }
+.page-picker select {
+  appearance: none;
+  min-height: 42px;
+  padding: 8px 34px 8px 13px;
+  font-size: 13px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+.page-picker span { position: absolute; top: 50%; right: 11px; transform: translateY(-50%); display: flex; pointer-events: none; }
+.page-picker .icon { width: 15px; color: var(--muted); }
+.pagination { margin-top: 40px; justify-content: center; gap: 8px; }
+.pagination button { min-width: 84px; min-height: 42px; }
+.pagination select, .pagination .icon { color: var(--accent); }
 #franchise-status { margin-block: 34px; text-align: center; font-size: 15px; }
 #hidden-status { color: var(--accent); }
 
@@ -670,7 +682,9 @@ dialog::backdrop { background: #07080bd4; backdrop-filter: blur(7px); }
   .top-inner { min-height: 66px; }
   .utilities { gap: 16px; }
   [data-preview] #settings-page { padding-left: 16px; }
+  #filters > summary { position: relative; width: var(--height); padding: 0; }
   #filters > summary > span { display: none; }
+  #filters i { position: absolute; top: 6px; right: 6px; }
   #franchise-form { flex: 1; }
   #franchise-form kbd { display: none; }
   #franchise-query { padding-right: 8px; }
@@ -734,9 +748,10 @@ dialog::backdrop { background: #07080bd4; backdrop-filter: blur(7px); }
   .select-bar { gap: 8px; font-size: 12px; padding: 8px 10px; }
   .select-bar .button { font-size: 12px; padding-inline: 7px; }
   .select-bar .button .icon { display: none; }
-  .pagination { gap: 4px; }
-  .pagination button { padding: 4px 7px; min-width: 29px; font-size: 12px; }
-  .pagination:has(button:nth-child(9)) button:nth-child(2):not([aria-current]), .pagination:has(button:nth-child(9)) button:nth-last-child(2):not([aria-current]) { display: none; }
+  .browse .page-head { gap: 8px; }
+  .page-picker select { min-height: 38px; font-size: 12px; padding-inline: 9px 26px; }
+  .page-picker span { right: 7px; }
+  .pagination button { min-width: 68px; min-height: 38px; padding: 6px 8px; font-size: 12px; }
   .queue-row { gap: 8px; flex-wrap: wrap; }
   .queue-row small { order: 2; width: 100%; max-width: none; text-align: left; }
   #editor[open] { inset: 0; width: 100%; height: 100dvh; border: none; border-radius: 0; }
@@ -758,12 +773,12 @@ dialog::backdrop { background: #07080bd4; backdrop-filter: blur(7px); }
   #franchise-query:placeholder-shown { text-overflow: ellipsis; }
 }
 @media (max-width: 430px) {
+  .page-head:has(#page-jump:not([hidden])) .result-count { display: none; }
   #discovery-source:not([hidden]) + .query-field .icon { display: none; }
   #discovery-source:not([hidden]) + .query-field input#franchise-query { padding-left: 10px; }
 }
 @media (max-width: 380px) {
   :root { --edge: 13px; --gap: 12px; }
-  .browse .page-head { gap: 8px; }
   .browse h1 { font-size: clamp(20px, 6.4vw, 24px); }
   .browse .heading { gap: 6px; }
   .tabs:not(.view-switch) button { padding-inline: 7px; }

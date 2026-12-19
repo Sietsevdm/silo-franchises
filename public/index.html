@@ -16,6 +16,10 @@
       <section id="browse-panel" class="panel browse" aria-labelledby="page-title" hidden>
         <div class="page-head">
           <div class="heading"><h1 id="page-title">Movie franchises</h1><span class="result-count" id="result-count" hidden></span></div>
+          <label class="page-picker" id="page-jump" hidden>
+            <select aria-label="Go to page"></select>
+            <span data-icon="down"></span>
+          </label>
           <a class="button accent" href="/custom" id="new-collection" title="Custom collection" data-icon="plus">Custom collection</a>
         </div>
         <div class="toolbar">
@@ -50,6 +54,7 @@
                   <option value="original">Original titles</option>
                 </select>
               </label>
+              <label id="artwork-only-field" class="check-line"><input id="artwork-only" type="checkbox"> Artwork only</label>
               <label id="show-existing-field" class="check-line"><input id="show-existing" type="checkbox"> Show collections already in Silo</label>
               <label id="missing-art-field" class="check-line" hidden><input id="missing-art" type="checkbox"> Missing artwork only</label>
               <button type="button" id="reset-filters">Reset filters</button>
@@ -140,7 +145,14 @@
           </section>
         </section>
         <div id="franchises" class="franchises" role="tabpanel" aria-labelledby="discover-tab"></div>
-        <nav id="franchise-pages" class="line pagination" aria-label="Franchise result pages"></nav>
+        <nav id="franchise-pages" class="line pagination" aria-label="Franchise result pages" hidden>
+          <button type="button" id="previous-page">Previous</button>
+          <label class="page-picker">
+            <select aria-label="Select result page"></select>
+            <span data-icon="down"></span>
+          </label>
+          <button type="button" id="next-page">Next</button>
+        </nav>
       </section>
       <section id="settings-panel" class="panel settings" aria-labelledby="settings-title" hidden>
         <h1 id="settings-title">Settings</h1>

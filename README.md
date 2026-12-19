@@ -40,7 +40,9 @@ Compose binds to `127.0.0.1:8088` by default. An HTTPS reverse proxy on the `pro
 3. Open a franchise, choose libraries and select **Preview library matches**. Resolve uncertain matches manually. Each library needs at least two distinct matched titles to receive the collection. Save a library preset to reuse your choices.
 4. Choose a poster, review the details and select **Add to Silo**. For a TMDb movie collection, you can also turn on daily sync with TMDb.
 
-**Discover artwork is a preview.** A title card appears when no cover is available. Compare English-language posters from [ThePosterDB](https://theposterdb.com/) or enter a public HTTPS image URL. You can also browse movie backdrops from TMDb.
+**Artwork only** in Discover’s **Filters** hides collections without a poster preview on the current page. Your browser remembers the setting for Movies and TV shows. You still choose the final poster in the editor. Compare English-language posters from [ThePosterDB](https://theposterdb.com/) or enter a public HTTPS image URL. You can also browse movie backdrops from TMDb.
+
+Use the **Page** dropdown above or below the results to jump between pages. When a source returns results one page at a time, the dropdown lists the pages you’ve visited and the next available page.
 
 ![Collection editor with details, library matches and poster choices](docs/screenshots/collection-editor.jpg)
 

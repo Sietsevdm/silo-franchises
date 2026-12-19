@@ -40,7 +40,8 @@ const presetKey = 'silo-library-presets-' + kind;
 const historyKey = 'silo-bulk-history-' + kind;
 const presets = new Map(stored(presetKey, []));
 const history = stored(historyKey, []);
-el('show-existing').checked = stored('silo-show-existing', false) === true;
+const discoverFilters = ['show-existing', 'artwork-only'];
+for (const id of discoverFilters) el(id).checked = stored('silo-' + id, false) === true;
 el('title-language').value = stored('silo-title-language-' + kind, 'en-nl');
 if (!el('title-language').value) el('title-language').value = 'en-nl';
 
@@ -116,7 +117,7 @@ el('lightbox').onclick = event => {
   if (event.target !== el('close-lightbox')) el('lightbox').close();
 };
 
-function previewArt(url, title) {
+function previewArt(url, title, onError) {
   const cover = create('span');
   cover.className = 'cover';
   const fallback = () => {
@@ -127,11 +128,21 @@ function previewArt(url, title) {
   };
   if (url) {
     const image = Object.assign(create('img'), { alt: '', loading: 'lazy', decoding: 'async' });
-    image.onerror = fallback;
+    image.onerror = () => {
+      fallback();
+      if (cover.isConnected) onError?.();
+    };
     image.src = url;
     cover.append(image);
   } else fallback();
   return cover;
+}
+
+// A saved poster takes priority over provider artwork. Retry failed URLs on a new page.
+const failedThumbnails = new Set();
+let artworkRedraw;
+function artworkFor(item, collection) {
+  return [collection, item].find(source => source?.thumbnail && !failedThumbnails.has(source.thumbnail));
 }
 
 function cardFor(item) {
@@ -139,14 +150,21 @@ function cardFor(item) {
   const existing = inSilo ? [item] : matchesFor(item);
   const collection = existing[0];
   const open = () => collection ? openExisting(collection, inSilo ? null : item) : openFranchise(item);
-  const thumbnail = collection?.thumbnail || item.thumbnail;
+  const artwork = inSilo ? item : artworkFor(item, collection);
   const title = item.title.replace(/\s+collection$/i, '').trim() || item.title;
   const row = create('article');
   row.className = 'franchise-row';
   const button = action('', open, 'open-card');
   button.title = (collection ? 'Edit ' : 'Open ') + item.title;
   button.setAttribute('aria-label', button.title);
-  const cover = previewArt(thumbnail, title);
+  const cover = previewArt(artwork?.thumbnail, title, () => {
+    if (inSilo) return;
+    failedThumbnails.add(artwork.thumbnail);
+    if (!artworkRedraw) artworkRedraw = requestAnimationFrame(() => {
+      artworkRedraw = null;
+      drawRows();
+    });
+  });
   const name = create('span', title);
   name.className = 'card-title';
   const count = item.count ?? collection?.count;
@@ -219,7 +237,7 @@ function cardFor(item) {
     updateQueueLabel();
     select.disabled = box.disabled;
   }
-  if (thumbnail) addAction('View poster', 'artwork', () => enlargePoster(collection?.image || collection?.thumbnail || item.image || thumbnail, title));
+  if (artwork?.thumbnail) addAction('View poster', 'artwork', () => enlargePoster(artwork.image || artwork.thumbnail, title));
   if (!inSilo) {
     const hide = addAction('Hide franchise', 'hide', () => changeHidden(item, true, hide));
     hide.disabled = !state.hiddenReady;
@@ -244,6 +262,9 @@ function drawRows() {
       message.append('Could not check which collections are already in Silo. ', retry);
     } else if (!state.existingReady) {
       message.textContent = 'Checking your Silo collections…';
+    } else if (el('artwork-only').checked && visibleRows(false).length) {
+      message.textContent = 'No collections with artwork on this page. ' + (state.more ? 'Try the next page or turn' : 'Turn')
+        + ' off “Artwork only” in Filters.';
     } else {
       const allHidden = state.rows.every(item => state.hidden.has(itemKey(item)));
       message.textContent = allHidden ? 'All results on this page are hidden. Restore them under Hidden franchises.'
@@ -252,20 +273,24 @@ function drawRows() {
     }
     target.append(message);
   }
-  const filtered = el('show-existing').checked || el('title-language').value !== 'en-nl';
+  const filtered = discoverFilters.some(id => el(id).checked) || el('title-language').value !== 'en-nl';
   el('filters').querySelector('i').hidden = !(state.provider === 'silo' ? el('missing-art').checked : filtered);
   const count = el('result-count');
-  const total = state.provider === 'silo' || (el('show-existing').checked && !state.hidden.size) ? state.total : null;
+  const total = state.provider === 'silo' || (el('show-existing').checked && !el('artwork-only').checked && !state.hidden.size) ? state.total : null;
   count.hidden = !visible.length;
   count.textContent = (total ?? visible.length).toLocaleString();
   count.title = total == null ? 'Visible on this page' : 'Total results';
   drawQueue();
 }
-function visibleRows() {
+function visibleRows(artworkOnly = el('artwork-only').checked) {
   if (state.provider === 'silo') return state.rows;
   if (!state.existingReady || state.existingError || state.libraryError) return [];
-  return state.rows.filter((item) => !state.hidden.has(itemKey(item)) &&
-    (el('show-existing').checked || !matchesFor(item).length));
+  return state.rows.filter(item => {
+    if (state.hidden.has(itemKey(item))) return false;
+    const collection = matchesFor(item)[0];
+    if (collection && !el('show-existing').checked) return false;
+    return !artworkOnly || Boolean(artworkFor(item, collection));
+  });
 }
 
 async function loadHidden() {
@@ -304,43 +329,42 @@ async function changeHidden(item, hidden, button) {
   finally { button.disabled = false; }
 }
 
-function drawPagination(result) {
-  const navigation = el('franchise-pages');
-  const active = state.page;
-  if (result.more && result.next != null) state.pageCursors.set(active + 1, result.next);
-  const count = result.total == null ? Math.max(...state.pageCursors.keys())
-    : Math.ceil(result.total / (state.provider === 'silo' ? 24 : 48));
-  const button = (text, page, disabled = false) => {
-    const element = action(text, () => listFranchises(false, page));
-    element.disabled = disabled;
-    return element;
-  };
-  const numbers = [];
-  for (let page = Math.max(1, active - 3); page <= Math.min(count, active + 3); page++) {
-    const element = button(String(page), page, page === active);
-    element.setAttribute('aria-label', 'Page ' + page);
-    if (page === active) element.setAttribute('aria-current', 'page');
-    numbers.push(element);
+const pagePickers = document.querySelectorAll('.page-picker select');
+for (const picker of pagePickers) picker.onchange = () => listFranchises(false, Number(picker.value));
+el('previous-page').onclick = () => listFranchises(false, state.page - 1);
+el('next-page').onclick = () => listFranchises(false, state.page + 1);
+
+function drawPagination() {
+  // Localized results have variable page sizes. Only offer pages with a known cursor.
+  const count = state.provider === 'silo' ? Math.ceil(state.total / 24)
+    : Math.min(500, state.total == null ? state.pageCursors.length : Math.ceil(state.total / 48));
+  el('page-jump').hidden = el('franchise-pages').hidden = count <= 1;
+  if (count <= 1) return;
+  el('previous-page').disabled = state.page === 1;
+  el('next-page').disabled = state.page >= count;
+  for (const picker of pagePickers) {
+    const suffix = picker.closest('nav') && state.total != null ? ' of ' + count : '';
+    picker.replaceChildren(...Array.from({ length: count }, (_, i) => new Option('Page ' + (i + 1) + suffix, i + 1)));
+    picker.value = String(state.page);
+    picker.disabled = false;
   }
-  navigation.replaceChildren();
-  if (count > 1) navigation.append(button('Previous', active - 1, active === 1),
-    ...numbers, button('Next', active + 1, active >= count));
 }
 
 async function listFranchises(reset, page = 1) {
   const run = state.franchiseRun = Symbol();
   el('discover-search').hidden = true;
-  for (const button of el('franchise-pages').querySelectorAll('button')) button.disabled = true;
   if (reset) {
-    el('franchise-pages').replaceChildren();
-    state.pageCursors = new Map([[1, 0]]);
+    el('page-jump').hidden = el('franchise-pages').hidden = true;
+    state.pageCursors = [0];
     state.query = el('franchise-query').value.trim();
     state.sort = el('franchise-sort').value;
     state.language = el('title-language').value;
     state.rows = [];
     drawRows();
+  } else {
+    for (const picker of pagePickers) picker.disabled = true;
+    el('previous-page').disabled = el('next-page').disabled = true;
   }
-  state.page = page;
   status('franchise-status', 'Loading…');
   try {
     if (state.provider === 'silo' && state.existingError) throw new Error(state.existingError);
@@ -356,15 +380,24 @@ async function listFranchises(reset, page = 1) {
       }
       result = { items: items.slice((page - 1) * 24, page * 24), total: items.length };
     } else {
-      result = await api('franchises?' + params({ provider: state.provider, kind, q: state.query, page: state.page,
-        cursor: state.pageCursors.get(page) ?? 0, sort: state.sort, language: state.language }));
+      result = await api('franchises?' + params({ provider: state.provider, kind, q: state.query, page,
+        cursor: state.pageCursors[page - 1] ?? 0, sort: state.sort, language: state.language }));
     }
     if (state.franchiseRun !== run) return;
+    if (result.total == null) {
+      const next = result.more ? result.next : undefined;
+      if (state.pageCursors[page] !== next) {
+        state.pageCursors.length = page;
+        if (next != null) state.pageCursors.push(next);
+      }
+    }
+    state.page = page;
     state.total = result.total;
     state.more = result.more;
     state.rows = result.items;
+    failedThumbnails.clear();
     drawRows();
-    drawPagination(result);
+    drawPagination();
     const emptyLibrarySearch = state.provider === 'silo' && state.query && !state.rows.length;
     el('discover-search').hidden = !emptyLibrarySearch;
     status('franchise-status', state.rows.length ? '' : emptyLibrarySearch ? 'No matches in My Collections.'
@@ -375,9 +408,7 @@ async function listFranchises(reset, page = 1) {
   } catch (error) {
     if (state.franchiseRun === run) {
       status('franchise-status', error.message);
-      for (const button of el('franchise-pages').querySelectorAll('button')) {
-        if (!button.hasAttribute('aria-current')) button.disabled = false;
-      }
+      if (!reset) drawPagination();
     }
   }
 }
@@ -1815,10 +1846,12 @@ el('missing-art').onchange = () => listFranchises(true);
 el('reset-filters').onclick = () => {
   if (state.provider === 'silo') el('missing-art').checked = false;
   else {
-    el('show-existing').checked = false;
+    for (const id of discoverFilters) {
+      el(id).checked = false;
+      store('silo-' + id, false);
+    }
     el('title-language').value = 'en-nl';
     store('silo-title-language-' + kind, 'en-nl');
-    store('silo-show-existing', false);
   }
   closeMenus();
   listFranchises(true);
@@ -1828,10 +1861,12 @@ el('title-language').onchange = () => {
   store('silo-title-language-' + kind, el('title-language').value);
   listFranchises(true);
 };
-el('show-existing').onchange = () => {
-  store('silo-show-existing', el('show-existing').checked);
-  drawRows();
-};
+for (const id of discoverFilters) {
+  el(id).onchange = () => {
+    store('silo-' + id, el(id).checked);
+    drawRows();
+  };
+}
 el('collection-title').oninput = () => { status('selection-title', el('collection-title').value || 'Your collection'); updateActions(); };
 el('description').oninput = () => { state.descriptionDirty = true; };
 function updateAutoAdd() {
@@ -1926,7 +1961,7 @@ function updateBrowseControls() {
   el('sort-popular').disabled = !available;
   if (!available && el('franchise-sort').value === 'popular') el('franchise-sort').value = 'default';
   el('missing-art-field').hidden = !mine;
-  el('show-existing-field').hidden = mine;
+  for (const id of discoverFilters) el(id + '-field').hidden = mine;
   el('title-language-field').hidden = mine;
   drawHidden();
   el('collection-tools').hidden = !mine;
